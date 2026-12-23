@@ -305,7 +305,9 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
   /** Runs [pcm] on session [h] with the loaded model's language. */
   private fun run(h: Long, pcm: FloatArray): Int {
     val kind = if (h == cpuHandle) EngineKind.CPU else loadedKind
-    return guarded(loadedPath ?: "", kind) { TranscribeNative.nativeRun(h, pcm, pcm.size, loadedLang, promptFor(loadedLang)) }
+    // the Chinese starting prompt is a Whisper fix; other models get none
+    val prompt = if (loadedPath?.endsWith(ModelSpec.WHISPER_TURBO_Q5.fileName) == true) promptFor(loadedLang) else null
+    return guarded(loadedPath ?: "", kind) { TranscribeNative.nativeRun(h, pcm, pcm.size, loadedLang, prompt) }
   }
 
   /** What the settings + benchmark say to use. Null = AUTO without a benchmark yet. */
@@ -342,8 +344,10 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
       benchmarkNow(spec) { _state.value = EngineState.Loading(it) }
       kind = desiredKind(spec) ?: EngineKind.CPU
     }
-    // same model, different Whisper language: the language is passed per run, so no reload is needed
-    if (handle != 0L && loadedPath == file.path) loadedLang = settings.langCode(spec.lang)
+    // The language comes from the dictation slot, not the model: Cohere can serve English and the second language.
+    val lang = settings.langCode(settings.language)
+    // same model, different language: the language is passed per run, so no reload is needed
+    if (handle != 0L && loadedPath == file.path) loadedLang = lang
     val ready = _state.value
     if (handle != 0L && loadedPath == file.path && loadedKind == kind && loadedThreads == threads && ready is EngineState.Ready) return ready
 
@@ -352,19 +356,19 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
     EngineKind.entries.firstOrNull { it != EngineKind.CPU && it.matches(settings.backend) && settings.backend != BackendPref.AUTO }?.let { chosen ->
       if (crashes(spec, chosen)) note = "${chosen.label} crashes with ${spec.id}; using ${kind.label}"
     }
-    var err = open(file.path, kind, threads, settings.langCode(spec.lang))
+    var err = open(file.path, kind, threads, lang)
     if (err != null && kind != EngineKind.CPU) {
       AppLog.w(TAG, "${kind.label} failed to load ($err); falling back to CPU")
       broken += kind
       note = "${kind.label} failed ($err); using CPU"
       kind = EngineKind.CPU
-      err = open(file.path, kind, threads, settings.langCode(spec.lang))
+      err = open(file.path, kind, threads, lang)
     }
     if (err != null) {
       _state.value = EngineState.Failed("Could not load the model: $err")
       throw EngineException("Could not load the model: $err")
     }
-    AppLog.ok(TAG, "${spec.id} (${settings.langLabel(spec.lang)}) loaded on ${kind.label} [$loadedDevice], $threads threads")
+    AppLog.ok(TAG, "${spec.id} (${settings.langLabel(settings.language)}) loaded on ${kind.label} [$loadedDevice], $threads threads")
     return EngineState.Ready(kind, loadedDevice, note).also { _state.value = it }
   }
 

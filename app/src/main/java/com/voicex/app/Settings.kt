@@ -67,6 +67,11 @@ class Settings(context: Context) {
     get() = prefs.getString(K_WHISPER_LANGUAGE, null)?.takeIf { it in WhisperLanguages.codes } ?: WhisperLanguages.DEFAULT
     set(v) = prefs.edit().putString(K_WHISPER_LANGUAGE, v).apply()
 
+  /** Use Cohere Transcribe 2 Nano instead of Whisper for the second language, when Cohere knows it. Off by default. */
+  var cohereSecond: Boolean
+    get() = prefs.getBoolean(K_COHERE_SECOND, false)
+    set(v) = prefs.edit().putBoolean(K_COHERE_SECOND, v).apply()
+
   /** Language code passed to the model for [lang]. */
   fun langCode(lang: Lang): String = if (lang == Lang.EN) "en" else whisperLanguage
 
@@ -171,6 +176,7 @@ class Settings(context: Context) {
     const val K_MODEL = "model"
     const val K_LANGUAGE = "language"
     const val K_WHISPER_LANGUAGE = "whisper_language"
+    const val K_COHERE_SECOND = "cohere_second"
     const val K_WIFI_ONLY = "wifi_only"
     const val K_BACKEND = "backend"
     const val K_THREADS = "threads"

@@ -60,11 +60,18 @@ object WhisperLanguages {
     get() = codes.sortedBy { englishName(it) }
 }
 
+/** The languages Cohere Transcribe 2 (Nano) transcribes (CohereLabs/cohere-transcribe-2.0-nano model card). */
+object CohereLanguages {
+  val codes: Set<String> = setOf("en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar")
+}
+
 /**
  * The models VoiceX can use. English: the two Parakeet Unified EN 0.6B quantizations (handy-computer/
  * parakeet-unified-en-0.6b-gguf, checked 2026-11-03). Urdu: OpenAI Whisper large-v3-turbo, q5_0, in whisper.cpp's
  * .bin format (ggerganov/whisper.cpp, checked 2026-11-09), which transcribe.cpp loads directly. Sizes and SHA-256
- * hashes are from the Hugging Face LFS metadata and were checked against downloaded copies.
+ * hashes are from the Hugging Face LFS metadata and were checked against downloaded copies. Cohere Transcribe 2 Nano
+ * (Apache-2.0, handy-computer/cohere-transcribe-2.0-nano-gguf, checked 2026-12-08): an English choice, and optionally
+ * the second language's model when that language is one of [CohereLanguages].
  */
 enum class ModelSpec(
   val id: String,
@@ -105,6 +112,16 @@ enum class ModelSpec(
     "ggerganov/whisper.cpp",
     // S23 Ultra (Hexagon v73): ggml_abort in ggml_backend_sched_split_graph on the first run, which kills the app
     setOf("NPU"),
+  ),
+  COHERE_NANO_Q5(
+    "cohere-transcribe-2.0-nano-Q5_K_M",
+    "cohere-transcribe-2.0-nano-Q5_K_M.gguf",
+    385_788_960L,
+    "b4777c482d026ef4f9b9df26692e41abf0a214cf4324ebbee86756e97c16286f",
+    "Cohere Transcribe 2 Nano Q5_K_M (386 MB)",
+    "Apache-2.0. Also transcribes 13 other languages.",
+    Lang.EN,
+    "handy-computer/cohere-transcribe-2.0-nano-gguf",
   );
 
   val url: String
@@ -118,12 +135,18 @@ enum class ModelSpec(
     val english: List<ModelSpec>
       get() = entries.filter { it.lang == Lang.EN }
 
-    /** The model for [lang]: English uses the chosen Parakeet quantization, Urdu uses Whisper. */
+    /**
+     * The model for [lang]: English uses the chosen English model; the second language uses Whisper, or Cohere when
+     * that is switched on and the language is one Cohere knows.
+     */
     fun forLang(lang: Lang, settings: Settings): ModelSpec =
       when (lang) {
         Lang.EN -> of(settings.modelId).takeIf { it.lang == Lang.EN } ?: Q5_K_M
-        Lang.WHISPER -> WHISPER_TURBO_Q5
+        Lang.WHISPER -> if (usesCohere(settings)) COHERE_NANO_Q5 else WHISPER_TURBO_Q5
       }
+
+    /** The second language runs on Cohere instead of Whisper. */
+    fun usesCohere(settings: Settings): Boolean = settings.cohereSecond && settings.whisperLanguage in CohereLanguages.codes
 
     /** The model for the current dictation language. */
     fun active(settings: Settings): ModelSpec = forLang(settings.language, settings)

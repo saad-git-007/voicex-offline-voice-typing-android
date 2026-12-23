@@ -158,6 +158,17 @@ fun SettingsScreen(app: VoiceXApp, go: (Screen) -> Unit) {
           com.voicex.app.AppLog.i("app", "second language: ${WhisperLanguages.englishName(code)}")
         }
       }
+      if (whisperLang in com.voicex.app.model.CohereLanguages.codes) {
+        var cohere by remember { mutableStateOf(s.cohereSecond) }
+        Toggle("Use Cohere Transcribe 2 Nano for ${WhisperLanguages.englishName(whisperLang)}", cohere) {
+          cohere = it
+          s.cohereSecond = it
+          app.engine.refreshBenchmark()
+          com.voicex.app.AppLog.i("app", "second language engine: ${if (it) "Cohere Transcribe 2 Nano" else "Whisper"}")
+        }
+        Muted("A smaller, faster model (386 MB, Apache-2.0) for 13 languages besides English. Off: Whisper.")
+        if (cohere) DownloadControls(app, ModelSpec.COHERE_NANO_Q5)
+      }
       HorizontalDivider()
       Text("Whisper model", fontWeight = FontWeight.SemiBold)
       Muted("OpenAI Whisper large-v3-turbo (q5_0, MIT licence), 574 MB. One model for every second language.")
@@ -236,7 +247,7 @@ fun SettingsScreen(app: VoiceXApp, go: (Screen) -> Unit) {
       FilledTonalButton(onClick = { go(Screen.Logs) }) { Text("Logs (activity & crashes)") }
     }
     SectionCard("About") {
-      Muted("VoiceX ${com.voicex.app.BuildConfig.VERSION_NAME} · on-device speech recognition via transcribe.cpp (MIT): NVIDIA Parakeet Unified EN 0.6B for English, OpenAI Whisper large-v3-turbo (MIT) for other languages. Whisper benchmark clips from Google FLEURS (CC BY 4.0).")
+      Muted("VoiceX ${com.voicex.app.BuildConfig.VERSION_NAME} · on-device speech recognition via transcribe.cpp (MIT): NVIDIA Parakeet Unified EN 0.6B or Cohere Transcribe 2 Nano (Apache-2.0) for English, OpenAI Whisper large-v3-turbo (MIT) or Cohere for other languages. Whisper benchmark clips from Google FLEURS (CC BY 4.0).")
     }
     SectionCard {
       Toggle("Transliteration (experimental)", s.transliteration) { s.transliteration = it }
