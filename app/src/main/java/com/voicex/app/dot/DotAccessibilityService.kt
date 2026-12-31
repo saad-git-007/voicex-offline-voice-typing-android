@@ -64,14 +64,14 @@ class DotAccessibilityService : AccessibilityService(), DotView.Listener, Output
     useAppOverlay = app.settings.fgsBlockedSeen && AndroidSettings.canDrawOverlays(this)
     dot = DotView(this, this).also { applySettings(it) }
     updateLanguages()
-    menu = DotMenu(this, wm, onLanguage = ::pickLanguage, onHide = ::hideUntilNextKeyboard)
+    menu = DotMenu(this, wm, onLanguage = ::pickLanguage, onHide = ::hideUntilNextKeyboard, onSettings = ::openSettings)
     app.dictation.output = this
     stateJob = app.scope.launch { app.dictation.state.collect { onDictationState(it) } }
     settingsJob = app.scope.launch {
       app.settings.changes.collect { key ->
         dot?.let { applySettings(it) }
         if (key == Settings.K_DOT_SIZE) app.settings.resetDotOffsets()
-        if (key == Settings.K_KEEP_LOADED || key == Settings.K_MODEL || key == Settings.K_BACKEND || key == Settings.K_THREADS || key == Settings.K_LANGUAGE) maybePreload()
+        if (key == Settings.K_KEEP_LOADED || key == Settings.K_MODEL || key == Settings.K_BACKEND || key == Settings.K_THREADS || key == Settings.K_LANGUAGE || key == Settings.K_SECOND_ENGINE || key == Settings.K_WHISPER_LANGUAGE || key == Settings.K_SETUP_DONE) maybePreload()
         if (key == Settings.K_WHISPER_LANGUAGE) dot?.invalidate()
         refresh()
       }
@@ -90,7 +90,9 @@ class DotAccessibilityService : AccessibilityService(), DotView.Listener, Output
 
   /** Default lifecycle: load at service start and keep resident. */
   private fun maybePreload() {
+    if (!app.settings.setupDone) return
     if (!app.settings.keepLoaded) return
+    if (app.engine.benchRunning.value) return
     if (!ModelFiles.isPresent(this, ModelSpec.active(app.settings))) return
     app.scope.launch { runCatching { app.engine.ensureLoaded() }.onFailure { AppLog.w(TAG, "preload failed: $it") } }
   }
@@ -157,6 +159,7 @@ class DotAccessibilityService : AccessibilityService(), DotView.Listener, Output
     val v = dot ?: return
     val prev = v.state
     v.state = s
+    if (s !is DotState.Recording) v.cancelArmed = false
     if (s !is DotState.Idle && s !is DotState.Info) menu?.dismiss()
     when {
       s is DotState.Recording && prev !is DotState.Recording -> v.haptic(DotView.HAPTIC_TICK)
@@ -251,23 +254,22 @@ class DotAccessibilityService : AccessibilityService(), DotView.Listener, Output
   }
 
   /**
-   * Double-tap: the language menu, or (one language downloaded) hide until the next keyboard. The first tap has
-   * already started a recording; it is discarded, unheard. A double-tap that doesn't follow a recording start
-   * (e.g. tap to stop, tap again) is just a second tap.
+   * Double-tap: the menu (languages when more than one is downloaded, hide, settings). The first tap has already
+   * started a recording; it is discarded, unheard. A double-tap that doesn't follow a recording start (e.g. tap to stop, tap again) is just a second tap.
    */
   override fun onDoubleTap() {
     val firstTapStarted = tapStartedAt != 0L && SystemClock.uptimeMillis() - tapStartedAt < DOUBLE_TAP_WINDOW_MS
     tapStartedAt = 0L
     if (!firstTapStarted) return onTap()
     app.dictation.cancel()
-    openLanguageMenuOrHide()
+    openMenu()
   }
 
   /** Press and hold: record while held (see [onLongPressUp]); while a tap-started recording runs, cancel it. */
   override fun onLongPress() {
     if (menu?.isShowing == true) menu?.dismiss()
     when (app.dictation.state.value) {
-      is DotState.Recording, DotState.Transcribing -> {
+      is DotState.Recording, is DotState.Transcribing -> {
         dot?.haptic(DotView.HAPTIC_REJECT)
         app.dictation.cancel()
       }
@@ -280,24 +282,39 @@ class DotAccessibilityService : AccessibilityService(), DotView.Listener, Output
     }
   }
 
+  /** Finger moved while holding: far enough from where it went down arms "release to cancel", sliding back disarms it. */
+  override fun onHoldMove(distance: Float) {
+    val v = dot ?: return
+    if (!holdRecording || app.dictation.state.value !is DotState.Recording) return
+    val armed = HoldCancel.armed(v.cancelArmed, distance, v.dotSizePx, resources.displayMetrics.density)
+    if (armed == v.cancelArmed) return
+    v.cancelArmed = armed
+    v.haptic(if (armed) DotView.HAPTIC_REJECT else DotView.HAPTIC_TICK)
+    refresh()
+  }
+
   override fun onLongPressUp() {
     if (!holdRecording) return
     holdRecording = false
+    if (dot?.cancelArmed == true) {
+      dot?.cancelArmed = false
+      app.dictation.cancel()
+      return
+    }
     if (app.dictation.state.value is DotState.Recording) {
       dot?.haptic(DotView.HAPTIC_TICK)
       app.dictation.stop()
     }
   }
 
-  private fun openLanguageMenuOrHide() {
+  private fun openMenu() {
     val v = dot ?: return
     val pos = dotPos ?: return
     app.dictation.dismiss()
     updateLanguages()
-    // one language downloaded: nothing to switch to, so the gesture just hides the dot
-    if (!multiLang) return hideUntilNextKeyboard()
     v.haptic(DotView.HAPTIC_LONG)
-    menu?.show(app.settings.language, ::menuLabel, pos.x, pos.y, v.dotSizePx, params?.type ?: WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+    // one language downloaded: nothing to switch to, so only "hide" and "settings"
+    menu?.show(if (multiLang) Lang.entries else emptyList(), app.settings.language, ::menuLabel, pos.x, pos.y, v.dotSizePx, params?.type ?: WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
   }
 
   /** "English", "اردو  Urdu", "Français  French"; one name when both are the same. */
@@ -314,6 +331,10 @@ class DotAccessibilityService : AccessibilityService(), DotView.Listener, Output
     dot?.invalidate()
     val ready = ModelFiles.isPresent(this, ModelSpec.active(app.settings))
     app.dictation.showInfo(if (ready) app.settings.langNative(lang) else "${app.settings.langLabel(lang)} model not downloaded", if (ready) 1200 else 2500)
+  }
+
+  private fun openSettings() {
+    startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra(MainActivity.EXTRA_SETTINGS, true))
   }
 
   private fun hideUntilNextKeyboard() {

@@ -11,8 +11,10 @@ import com.voicex.app.audio.PcmUtils
 import com.voicex.app.model.Lang
 import com.voicex.app.model.ModelFiles
 import com.voicex.app.model.ModelSpec
+import com.voicex.app.model.TinyLanguages
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.update
@@ -138,21 +140,29 @@ data class BenchmarkResult(val modelId: String, val reference: String, val entri
 }
 
 /**
- * Owns the transcribe.cpp session. Everything native runs on one dedicated thread ("voicex-asr"), which is also
- * the thread pinned to the performance cores, so ggml's per-graph workers inherit the pinning.
+ * Owns the transcribe.cpp session. One thread ("voicex-asr") decides and keeps the state; the native calls run on
+ * [NativeWorker]'s thread, which is also the one pinned to the performance cores, so ggml's per-graph workers
+ * inherit the pinning.
  *
  * Fallback rules (never let an accelerator stop the app from working):
  *  - a device that fails to load -> CPU
+ *  - a call that never returns -> give its thread and session up, remember the device, retry on CPU
  *  - TRANSCRIBE_ERR_BACKEND during a run -> free the session, reload on CPU, retry once (per transcribe.h)
  */
 class AsrEngine(private val context: Context, private val settings: Settings) {
   private val dispatcher = Executors.newSingleThreadExecutor { r -> Thread(r, "voicex-asr") }.asCoroutineDispatcher()
+  /** Native calls run here, so one that hangs can't block [dispatcher] for good. */
+  private val worker = NativeWorker("voicex-native")
   private val libDir = context.applicationInfo.nativeLibraryDir
 
   private var nativeReady = false
   private var initError: String? = null
 
+  /** The loaded model: a transcribe.cpp session, or a TinyASR handle when [loadedTiny]. */
   @Volatile private var handle = 0L
+  @Volatile private var loadedTiny = false
+  /** Text of TinyASR's last run (transcribe.cpp keeps its own, see [textOf]). */
+  private var tinyText = ""
   private var loadedPath: String? = null
   private var loadedKind: EngineKind? = null
   private var loadedDevice = ""
@@ -188,9 +198,13 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
       // Whisper (Urdu): encode short recordings over their real length + a margin instead of a padded 30 s window.
       // The encoder is most of the cost and scales with the window (see the patch in arch/whisper/model.cpp).
       Os.setenv("TRANSCRIBE_WHISPER_SHORT_WINDOW_PAD_FRAMES", WHISPER_WINDOW_PAD_FRAMES.toString(), true)
-      TranscribeNative.load()
-      val st = TranscribeNative.nativeInitBackends(libDir)
-      devices = TranscribeNative.nativeDevices().mapNotNull { Device.parse(it) }
+      AppLog.i(TAG, "starting the compute backends")
+      val (st, found) = worker.call(LOAD_LIMIT_MS) {
+        TranscribeNative.load()
+        TranscribeNative.nativeInitBackends(libDir) to TranscribeNative.nativeDevices().mapNotNull { Device.parse(it) }
+      }
+      // Adreno's Vulkan driver never gave a result (an error at first, then an endless hang); OpenCL covers that GPU
+      devices = found.filterNot { it.engine == EngineKind.GPU_VULKAN && "${it.name} ${it.description}".contains("adreno", ignoreCase = true) }
       AppLog.i(TAG, "transcribe.cpp ${TranscribeNative.nativeVersion()}; init=${TranscribeNative.nativeStatusString(st)}; devices=$devices")
       if (st != TranscribeNative.OK && devices.none { it.engine == EngineKind.CPU }) {
         throw EngineException("No compute backend could be loaded (${TranscribeNative.nativeStatusString(st)})")
@@ -224,9 +238,9 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
     AppLog.w(TAG, "the app crashed in native code while running $file on $kind; that engine won't be used with this model again")
   }
 
-  /** [kind] must not be used for [spec]: known to crash with it, or it crashed the app on this phone. */
+  /** [kind] must not be used for [spec]: known to crash with it, or it crashed or hung on this phone. */
   private fun crashes(spec: ModelSpec, kind: EngineKind): Boolean =
-    kind != EngineKind.CPU && (kind.name in spec.knownBadEngines || kind.name in settings.crashedEngines(spec.fileName))
+    kind != EngineKind.CPU && (kind.name in spec.knownBadEngines || kind.name in settings.crashedEngines(spec.fileName) || kind.name in settings.hungEngines(spec.fileName))
 
   /** Runs [block] with the crash marker set when [kind] is an accelerator. */
   private inline fun <T> guarded(path: String, kind: EngineKind?, block: () -> T): T {
@@ -255,7 +269,7 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
   private fun pinThreads(n: Int) {
     val cpus = CpuTopology.fastest(n)
     if (pinned?.contentEquals(cpus) == true) return
-    val rc = TranscribeNative.nativePinThread(cpus)
+    val rc = worker.call(LOAD_LIMIT_MS) { TranscribeNative.nativePinThread(cpus) }
     pinned = cpus
     AppLog.i(TAG, "inference thread pinned to cpus ${cpus.joinToString()} (rc=$rc)")
   }
@@ -268,8 +282,16 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
     val dev = deviceFor(kind)
     if (kind != EngineKind.CPU && dev == null) return "${kind.label} is not available on this phone"
     pinThreads(threads)
+    if (path.endsWith(ModelSpec.TINY_SUFFIX)) return openTiny(path, threads, lang)
     val out = LongArray(1)
-    val st = guarded(path, kind) { TranscribeNative.nativeOpen(path, dev?.index ?: -1, threads, out) }
+    AppLog.i(TAG, "loading ${File(path).name} on ${kind.label}")
+    val st =
+      try {
+        guarded(path, kind) { worker.call(LOAD_LIMIT_MS) { TranscribeNative.nativeOpen(path, dev?.index ?: -1, threads, out) } }
+      } catch (e: HangException) {
+        noteHang(path, kind, "loading the model", e)
+        return "stopped answering"
+      }
     if (st != TranscribeNative.OK || out[0] == 0L) {
       val why = TranscribeNative.nativeStatusString(st)
       AppLog.w(TAG, "${kind.label}: model load failed: $why (status $st)")
@@ -285,33 +307,112 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
     return null
   }
 
+  /** TinyASR: CPU only, its own engine. The model file is kept gzipped, as downloaded, and unpacked into memory. */
+  private fun openTiny(path: String, threads: Int, lang: String): String? {
+    try {
+      AppLog.i(TAG, "loading ${File(path).name} on CPU")
+      val h = worker.call(LOAD_LIMIT_MS) {
+        TinyAsrNative.load()
+        val asr = GZIPInputStream(File(path).inputStream().buffered(1 shl 16), 1 shl 16).use { it.readBytes() }
+        val vad = GZIPInputStream(context.assets.open(TINY_VAD)).use { it.readBytes() }
+        TinyAsrNative.nativeOpen(asr, vad, threads)
+      }
+      loadedTiny = true
+      handle = h
+    } catch (e: Throwable) { // also UnsatisfiedLinkError and OutOfMemoryError
+      if (e is HangException) pinned = null
+      AppLog.e(TAG, "TinyASR: model load failed", e)
+      return e.message ?: e.toString()
+    }
+    loadedPath = path
+    loadedKind = EngineKind.CPU
+    loadedThreads = threads
+    loadedLang = lang
+    loadedDevice = "TinyASR"
+    return null
+  }
+
   private fun closeNow() {
     val h = handle
     if (h != 0L) {
       handle = 0L
-      TranscribeNative.nativeClose(h)
+      val tiny = loadedTiny
+      close { if (tiny) TinyAsrNative.nativeClose(h) else TranscribeNative.nativeClose(h) }
     }
+    loadedTiny = false
+    tinyText = ""
     val c = cpuHandle
     if (c != 0L) {
       cpuHandle = 0L
-      TranscribeNative.nativeClose(c)
+      close { TranscribeNative.nativeClose(c) }
     }
     loadedPath = null
     loadedKind = null
   }
 
+  private fun close(block: () -> Unit) {
+    try {
+      worker.call(LOAD_LIMIT_MS, block = block)
+    } catch (e: HangException) {
+      pinned = null
+      AppLog.w(TAG, "closing the model: ${e.message}")
+    }
+  }
+
+  /** [kind] stopped answering: its thread is gone, and accelerators aren't used with this model again until the next benchmark. */
+  private fun noteHang(path: String, kind: EngineKind, doing: String, e: HangException) {
+    pinned = null // the next call runs on a new thread
+    AppLog.e(TAG, "${kind.label} hung while $doing ${File(path).name}: ${e.message}")
+    if (kind == EngineKind.CPU) return
+    broken += kind
+    settings.addHungEngine(File(path).name, kind.name)
+  }
+
   private fun currentSpec() = ModelSpec.active(settings)
 
-  /** Runs [pcm] on session [h] with the loaded model's language. */
-  private fun run(h: Long, pcm: FloatArray): Int {
-    val kind = if (h == cpuHandle) EngineKind.CPU else loadedKind
+  /**
+   * Runs [pcm] on session [h] with the loaded model's language. On a hang that session is forgotten, never closed
+   * (the stuck call may still use it), and [HangException] is thrown.
+   */
+  private fun run(h: Long, pcm: FloatArray, minLimitMs: Long = 0): Int {
+    val kind = if (h == cpuHandle) EngineKind.CPU else loadedKind ?: EngineKind.CPU
+    val path = loadedPath ?: ""
+    val audioMs = PcmUtils.samplesToMs(pcm.size)
+    AppLog.i(TAG, "running $audioMs ms of audio: ${File(path).name} on ${kind.label}")
+    try {
+      return worker.call(maxOf(minLimitMs, RunLimits.limitMs(kind, audioMs)), RunLimits.graceMs(kind)) { runNative(h, pcm, kind) }
+    } catch (e: HangException) {
+      noteHang(path, kind, "running", e)
+      if (h == cpuHandle) cpuHandle = 0L
+      else {
+        handle = 0L
+        closeNow() // the CPU session next to it, if any
+        _state.value = EngineState.Unloaded
+      }
+      throw e
+    }
+  }
+
+  private fun runNative(h: Long, pcm: FloatArray, kind: EngineKind): Int {
+    if (loadedTiny) {
+      try {
+        tinyText = TinyAsrNative.nativeRun(h, pcm, TinyLanguages.nativeCode(loadedLang)) ?: return TranscribeNative.ERR_ABORTED
+      } catch (e: RuntimeException) {
+        throw EngineException("Transcription failed: ${e.message}")
+      }
+      return TranscribeNative.OK
+    }
     // the Chinese starting prompt is a Whisper fix; other models get none
     val prompt = if (loadedPath?.endsWith(ModelSpec.WHISPER_TURBO_Q5.fileName) == true) promptFor(loadedLang) else null
     return guarded(loadedPath ?: "", kind) { TranscribeNative.nativeRun(h, pcm, pcm.size, loadedLang, prompt) }
   }
 
+  /** Text of the last run on session [h]. */
+  private fun textOf(h: Long): String = (if (loadedTiny) tinyText else TranscribeNative.nativeText(h).toString(Charsets.UTF_8)).trim()
+
   /** What the settings + benchmark say to use. Null = AUTO without a benchmark yet. */
   private fun desiredKind(spec: ModelSpec): EngineKind? {
+    if (spec.isTiny) return EngineKind.CPU
     val pref = settings.backend
     val available = EngineKind.entries.filter { k -> k == EngineKind.CPU || devices.any { it.engine == k } }
     if (pref != BackendPref.AUTO) {
@@ -354,7 +455,8 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
     _state.value = EngineState.Loading("Loading model on ${kind.label}")
     var note: String? = null
     EngineKind.entries.firstOrNull { it != EngineKind.CPU && it.matches(settings.backend) && settings.backend != BackendPref.AUTO }?.let { chosen ->
-      if (crashes(spec, chosen)) note = "${chosen.label} crashes with ${spec.id}; using ${kind.label}"
+      if (spec.isTiny) note = "TinyASR runs on the CPU only"
+      else if (crashes(spec, chosen)) note = "${chosen.label} crashes with ${spec.id}; using ${kind.label}"
     }
     var err = open(file.path, kind, threads, lang)
     if (err != null && kind != EngineKind.CPU) {
@@ -381,23 +483,28 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
   suspend fun transcribe(pcm: FloatArray): Transcript =
     withContext(dispatcher) {
       ensureLoadedNow()
-      val audioMs = PcmUtils.samplesToMs(pcm.size)
-      val primary = loadedKind!!
-      val limit = verifiedMs(primary)
-      if (!AccelPolicy.trusted(primary, audioMs, limit)) {
-        AppLog.i(TAG, "${audioMs} ms recording: ${primary.label} is verified up to ${limit / 1000} s, so this one runs on CPU")
-        return@withContext runOnCpu(pcm, audioMs)
+      try {
+        val audioMs = PcmUtils.samplesToMs(pcm.size)
+        val primary = loadedKind!!
+        val limit = verifiedMs(primary)
+        if (!AccelPolicy.trusted(primary, audioMs, limit)) {
+          AppLog.i(TAG, "${audioMs} ms recording: ${primary.label} is verified up to ${limit / 1000} s, so this one runs on CPU")
+          return@withContext runOnCpu(pcm, audioMs)
+        }
+        val first = runOnPrimary(pcm, audioMs)
+        if (first.kind != EngineKind.CPU && AccelPolicy.looksEmpty(first.text, audioMs)) {
+          // Safety net: an accelerator answered with (almost) nothing for audio that has speech. Redo it on CPU and
+          // stop trusting this accelerator with recordings this long.
+          runtimeLimitMs[first.kind] = AccelPolicy.lowered(limit, audioMs)
+          AppLog.w(TAG, "${first.kind.label} returned ${first.text.length} chars for $audioMs ms of speech; re-running on CPU (now trusted below ${audioMs / 1000} s)")
+          val cpu = runOnCpu(pcm, audioMs)
+          return@withContext if (cpu.text.length >= first.text.length) cpu.copy(inferenceMs = first.inferenceMs + cpu.inferenceMs) else first
+        }
+        first
+      } catch (e: HangException) {
+        if (worker.abortRequested) throw CancelledException()
+        throw EngineException("The speech engine stopped answering")
       }
-      val first = runOnPrimary(pcm, audioMs)
-      if (first.kind != EngineKind.CPU && AccelPolicy.looksEmpty(first.text, audioMs)) {
-        // Safety net: an accelerator answered with (almost) nothing for audio that has speech. Redo it on CPU and
-        // stop trusting this accelerator with recordings this long.
-        runtimeLimitMs[first.kind] = AccelPolicy.lowered(limit, audioMs)
-        AppLog.w(TAG, "${first.kind.label} returned ${first.text.length} chars for $audioMs ms of speech; re-running on CPU (now trusted below ${audioMs / 1000} s)")
-        val cpu = runOnCpu(pcm, audioMs)
-        return@withContext if (cpu.text.length >= first.text.length) cpu.copy(inferenceMs = first.inferenceMs + cpu.inferenceMs) else first
-      }
-      first
     }
 
   /** Longest recording [kind] is trusted with: benchmark result, lowered by any empty output seen this run. */
@@ -414,7 +521,9 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
       else {
         if (cpuHandle == 0L) {
           val out = LongArray(1)
-          val st = TranscribeNative.nativeOpen(loadedPath!!, -1, settings.threads, out)
+          val path = loadedPath!!
+          val threads = settings.threads
+          val st = worker.call(LOAD_LIMIT_MS) { TranscribeNative.nativeOpen(path, -1, threads, out) }
           if (st != TranscribeNative.OK || out[0] == 0L) throw EngineException("CPU fallback could not load the model: ${TranscribeNative.nativeStatusString(st)}")
           cpuHandle = out[0]
           AppLog.i(TAG, "CPU session opened next to ${loadedKind?.label} for long or failed recordings")
@@ -430,7 +539,7 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
   private fun toTranscript(st: Int, h: Long, audioMs: Long, ms: Long, kind: EngineKind, device: String): Transcript =
     when (st) {
       TranscribeNative.OK, TranscribeNative.ERR_OUTPUT_TRUNCATED, TranscribeNative.ERR_OUTPUT_REPETITION ->
-        Transcript(TranscribeNative.nativeText(h).toString(Charsets.UTF_8).trim(), audioMs, ms, kind, device, TranscribeNative.nativeTimings(h), st != TranscribeNative.OK)
+        Transcript(textOf(h), audioMs, ms, kind, device, if (loadedTiny) FloatArray(4) else TranscribeNative.nativeTimings(h), st != TranscribeNative.OK)
       TranscribeNative.ERR_INPUT_TOO_SHORT -> Transcript("", audioMs, ms, kind, device, FloatArray(4), false)
       TranscribeNative.ERR_ABORTED -> throw CancelledException()
       else -> throw EngineException("Transcription failed: ${TranscribeNative.nativeStatusString(st)}")
@@ -438,7 +547,19 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
 
   private fun runOnPrimary(pcm: FloatArray, audioMs: Long): Transcript {
       var t0 = System.nanoTime()
-      var st = run(handle, pcm)
+      val usedKind = loadedKind!!
+      val usedPath = loadedPath!!
+      var st =
+        try {
+          run(handle, pcm)
+        } catch (e: HangException) {
+          if (usedKind == EngineKind.CPU || worker.abortRequested) throw e
+          AppLog.w(TAG, "reloading on CPU and retrying")
+          open(usedPath, EngineKind.CPU, settings.threads)?.let { throw EngineException("CPU reload failed: $it") }
+          _state.value = EngineState.Ready(EngineKind.CPU, loadedDevice, "${usedKind.label} stopped answering; using CPU")
+          t0 = System.nanoTime()
+          run(handle, pcm)
+        }
       if (st == TranscribeNative.ERR_BACKEND && loadedKind != EngineKind.CPU) {
         // transcribe.h: TRANSCRIBE_ERR_BACKEND is recoverable in-process: free, reload on CPU, retry.
         val failed = loadedKind!!
@@ -456,8 +577,10 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
 
   /** Cancels a running transcription (thread-safe). */
   fun abort() {
+    if (_testing.value) return // the cancelled recording is only waiting; aborting would spoil the speed test
+    worker.requestAbort()
     val h = handle
-    if (h != 0L) TranscribeNative.nativeAbort(h)
+    if (h != 0L) if (loadedTiny) TinyAsrNative.nativeAbort(h) else TranscribeNative.nativeAbort(h)
     val c = cpuHandle
     if (c != 0L) TranscribeNative.nativeAbort(c)
   }
@@ -469,6 +592,10 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
       closeNow()
       _state.value = EngineState.Unloaded
     }
+
+  private val _testing = MutableStateFlow(false)
+  /** True while the speed test runs, also the automatic one before a model's first use. */
+  val testing: StateFlow<Boolean> = _testing
 
   // ---- benchmark as one shared job (the UI only observes it; at most one runs at a time) ------------------------
   private val _benchRunning = MutableStateFlow(false)
@@ -510,10 +637,12 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
   /** Runs the benchmark for the selected model and stores the result. [progress] gets one line per step. */
   suspend fun runBenchmark(progress: (String) -> Unit = {}): BenchmarkResult =
     withContext(dispatcher) {
+      progress("Initialising compute backends…")
       initNative()
       val spec = currentSpec()
       if (!ModelFiles.isPresent(context, spec)) throw NoModelException(spec)
       broken.clear()
+      settings.clearHungEngines(spec.fileName)
       runtimeLimitMs.clear()
       val r = benchmarkNow(spec, progress)
       // leave the engine loaded the way the settings now say
@@ -532,6 +661,16 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
    * right becomes its limit; longer recordings go to the CPU (AccelPolicy).
    */
   private fun benchmarkNow(spec: ModelSpec, progress: (String) -> Unit): BenchmarkResult {
+    AppLog.i(TAG, "benchmark (${spec.id}) started")
+    _testing.value = true
+    try {
+      return benchmarkAll(spec, progress)
+    } finally {
+      _testing.value = false
+    }
+  }
+
+  private fun benchmarkAll(spec: ModelSpec, progress: (String) -> Unit): BenchmarkResult {
     val path = ModelFiles.file(context, spec).path
     val (shortClip, longClip) = clipsFor(spec.lang)
     val clip = context.assets.open(shortClip).use { WavReader.readMono16k(it) }
@@ -541,7 +680,7 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
     var ref11 = ""
     var ref33 = ""
     val threads = settings.threads
-    val order = listOf(EngineKind.CPU) + listOf(EngineKind.NPU, EngineKind.GPU_OPENCL, EngineKind.GPU_VULKAN).filter { k -> devices.any { it.engine == k } }
+    val order = listOf(EngineKind.CPU) + listOf(EngineKind.NPU, EngineKind.GPU_OPENCL, EngineKind.GPU_VULKAN).filter { k -> !spec.isTiny && devices.any { it.engine == k } }
     val entries = mutableListOf<BenchEntry>()
     var reference = ""
     for (kind in order) {
@@ -565,14 +704,14 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
       }
       val device = loadedDevice
       try {
-        var st = run(handle, clip) // warm-up
+        var st = run(handle, clip, WARM_UP_LIMIT_MS) // warm-up
         var ms = 0L
         if (st == TranscribeNative.OK) {
           val t0 = System.nanoTime()
           st = run(handle, clip)
           ms = (System.nanoTime() - t0) / 1_000_000
         }
-        val text = if (st == TranscribeNative.OK) TranscribeNative.nativeText(handle).toString(Charsets.UTF_8).trim() else ""
+        val text = if (st == TranscribeNative.OK) textOf(handle) else ""
         if (kind == EngineKind.CPU) reference = text
         val ok = st == TranscribeNative.OK && WordDiff.matches(reference, text)
         var error = if (st != TranscribeNative.OK) TranscribeNative.nativeStatusString(st) else if (!ok) "transcript differs from CPU" else null
@@ -598,6 +737,10 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
         if (ok) AppLog.ok(TAG, "benchmark ${kind.label} [$device]: $ms ms, transcript matches CPU")
         else AppLog.w(TAG, "benchmark ${kind.label} [$device]: ${error ?: "failed"} (\"$text\")")
         progress("Benchmark: ${kind.label}: ${if (ok) "$ms ms" else error}")
+      } catch (e: HangException) {
+        if (kind == EngineKind.CPU) throw EngineException("The speech engine stopped answering")
+        entries += BenchEntry(kind, device, 0, "", false, "stopped answering; not used")
+        progress("Benchmark: ${kind.label}: stopped answering, skipped")
       } finally {
         closeNow()
       }
@@ -614,7 +757,7 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
   /** Transcribes with the current session and returns the text ("" on any error). Benchmark helper. */
   private fun runText(pcm: FloatArray): String {
     val st = run(handle, pcm)
-    return if (st == TranscribeNative.OK) TranscribeNative.nativeText(handle).toString(Charsets.UTF_8).trim() else ""
+    return if (st == TranscribeNative.OK) textOf(handle) else ""
   }
 
   /** The current (accelerator) session's transcript of [pcm] is within AccelPolicy.tolerance of [reference]. */
@@ -627,6 +770,11 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
 
   companion object {
     private const val TAG = "engine"
+    private const val LOAD_LIMIT_MS = 90_000L
+    /** The first run on an accelerator may compile its shaders. */
+    private const val WARM_UP_LIMIT_MS = 60_000L
+    /** Silero VAD (MIT), gzipped; TinyASR cuts recordings at pauses with it. Not named .gz: aapt would unpack it. */
+    private const val TINY_VAD = "tinyasr/silero_vad.onnx.bin"
     const val BENCH_CLIP = "bench/jfk-5s.wav"
     const val BENCH_CLIP_11S = "bench/jfk-11s.wav"
     /** Urdu sentences from Google FLEURS (CC BY 4.0), test split: 6.2 s and 12.2 s. */

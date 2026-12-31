@@ -79,6 +79,12 @@ object Transliteration {
   /** Forms that appear only inside listed phrases ("Maḥmūd Majālis", "Ṣāḥib Niṣāb") but are often said alone. */
   val DERIVED_TERMS: List<String> = listOf("Afsar", "Afsar Jalsa Sālāna", "Afsar Jalsa Gāh", "Afsar Khidmat Khalq", "Assalām ‘Alaikum", "Ḥalqa", "Muhtamim", "Rābiṭa", "inshā’Allāh", "Jazāk'Allāh", "Qā’id ṣāḥib", "Ṣadr ṣāḥib", "Wa'laikum Salām", "Khuddām", "Majālis", "ṣāḥib")
 
+  /** "Qaid sahib" run together comes out in many ways ("Kaitsa", "Kaitab", "Khaidzab"): every start with every ending. */
+  private val QAID_SAHIB: Map<String, String> =
+    listOf("Kait", "Kaid", "Khait", "Khaid")
+      .flatMap { a -> listOf("sab", "sap", "sa", "zab", "zap", "za", "ab", "sahib", "sahab", "saib").map { b -> "$a $b" to "Qā’id ṣāḥib" } }
+      .toMap()
+
   /** Common spellings the loose key still misses: spoken/Urdu-style spelling -> official term. */
   private val EXTRA_SPELLINGS: Map<String, String> =
     mapOf(
@@ -131,6 +137,16 @@ object Transliteration {
       "Kaitsab" to "Qā’id ṣāḥib",
       "Kait Sab" to "Qā’id ṣāḥib",
       "Kaitza" to "Qā’id ṣāḥib",
+      "Guidesab" to "Qā’id ṣāḥib",
+      "Guide Sahib" to "Qā’id ṣāḥib",
+      "Guide Sahab" to "Qā’id ṣāḥib",
+      "Guide Saib" to "Qā’id ṣāḥib",
+      "Kitesap" to "Qā’id ṣāḥib",
+      "Kitesab" to "Qā’id ṣāḥib",
+      "Kite Sahib" to "Qā’id ṣāḥib",
+      "Kite Sahab" to "Qā’id ṣāḥib",
+      "Kite Saib" to "Qā’id ṣāḥib",
+      "Kaitsap" to "Qā’id ṣāḥib",
       "Aslam Alikum" to "Assalām ‘Alaikum",
       "Aslam Alaikum" to "Assalām ‘Alaikum",
       "Asalam Alikum" to "Assalām ‘Alaikum",
@@ -158,9 +174,37 @@ object Transliteration {
       "Behishti Maqbara" to "Bahishtī Maqbara",
       "Sadar" to "Ṣadr",
       "Sadhar" to "Ṣadr",
+      "Sadhir" to "Ṣadr",
+      "Majilis" to "Majlis",
+      "Tarpiyat" to "Tarbiyat",
+      "Wakf Noah" to "Waqf Nau",
+      "Wakfe Noah" to "Waqf Nau",
+      "Wakf Now" to "Waqf Nau",
+      "Wakfe Now" to "Waqf Nau",
+      "Dalsa Salana" to "Jalsa Sālāna",
+      "Dalsa Solana" to "Jalsa Sālāna",
+      "Dalsa Gah" to "Jalsa Gāh",
+      "Dalsa Saga" to "Jalsa Gāh",
+      "Dil Saga" to "Jalsa Gāh",
+      "Jal Saga" to "Jalsa Gāh",
+      "Wakfi Nawa" to "Waqf Nau",
+      "Wakfe Nawa" to "Waqf Nau",
+      "Wakf Nawa" to "Waqf Nau",
+      "Wakfi Nau" to "Waqf Nau",
+      "Wakfi Noah" to "Waqf Nau",
+      "Wakfi Now" to "Waqf Nau",
+      "Afsardil Sa Gha" to "Afsar Jalsa Gāh",
+      "Afsardil Saga" to "Afsar Jalsa Gāh",
+      "Dil Sa Gha" to "Jalsa Gāh",
+      "Jalsa Gha" to "Jalsa Gāh",
+      "Sadh Sahib" to "Ṣadr ṣāḥib",
+      "Sadh Sahab" to "Ṣadr ṣāḥib",
+      "Sadh Saib" to "Ṣadr ṣāḥib",
+      "Sadh Sab" to "Ṣadr ṣāḥib",
+      "Sad Sahib" to "Ṣadr ṣāḥib",
       "Salah" to "Ṣalāt",
       "Zakah" to "Zakāt",
-    ).filterValues { it in TERMS || it in DERIVED_TERMS }
+    ).plus(QAID_SAHIB).filterValues { it in TERMS || it in DERIVED_TERMS }
 
   /**
    * A single word whose key equals a term's but which is ordinary English ("am", "mall", "id"): never replaced on
@@ -195,6 +239,10 @@ object Transliteration {
   /** Replaces every known term in [text]; everything else is left exactly as it was. */
   fun apply(text: String): String {
     if (text.isBlank()) return text
+    return UrduPhrases.apply(applyLatin(text))
+  }
+
+  private fun applyLatin(text: String): String {
     val tokens = tokenize(text)
     val out = StringBuilder(text.length + 16)
     var i = 0

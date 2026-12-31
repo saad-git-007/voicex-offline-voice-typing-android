@@ -1,7 +1,6 @@
 package com.voicex.app.dictation
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -23,6 +22,7 @@ import com.voicex.app.model.ModelFiles
 import com.voicex.app.model.ModelSpec
 import com.voicex.app.output.AutoPaster
 import com.voicex.app.output.ClipboardWriter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 /** Why the dot is orange; [setupStep] is the setup screen a tap opens. */
 enum class ErrorKind(val setupStep: String, val message: String) {
   NO_MODEL("model", "No speech model yet"),
-  NO_WHISPER_MODEL("model", "Whisper model not downloaded"),
+  NO_WHISPER_MODEL("model", "Language model not downloaded"),
   MIC_DENIED("mic", "Microphone permission needed"),
   MIC_BLOCKED("overlay", "Android blocked the microphone"),
   MIC_BUSY("mic", "Microphone is busy"),
@@ -45,7 +45,8 @@ sealed interface DotState {
   /** [startedAt] is SystemClock.elapsedRealtime(). */
   data class Recording(val startedAt: Long, val capSeconds: Int) : DotState
 
-  data object Transcribing : DotState
+  /** [note]: shown next to the dot, e.g. while the first-use speed test runs. */
+  data class Transcribing(val note: String? = null) : DotState
 
   data class Done(val label: String) : DotState
 
@@ -98,7 +99,7 @@ class DictationController(private val app: VoiceXApp) {
   fun toggle() {
     when (_state.value) {
       is DotState.Recording -> stop()
-      DotState.Transcribing -> Unit
+      is DotState.Transcribing -> Unit
       else -> start()
     }
   }
@@ -124,7 +125,7 @@ class DictationController(private val app: VoiceXApp) {
     // Load (or reload after a memory trim) while the user speaks, so it's ready when they stop.
     app.scope.launch { runCatching { app.engine.ensureLoaded() } }
     try {
-      app.startForegroundService(Intent(app, DictationService::class.java).setAction(DictationService.ACTION_START))
+      DictationService.start(app)
     } catch (e: Exception) { // ForegroundServiceStartNotAllowedException and friends
       AppLog.w(TAG, "could not start the microphone service: $e")
       onForegroundRefused(e)
@@ -137,6 +138,7 @@ class DictationController(private val app: VoiceXApp) {
       DictationService.stop(app)
       return
     }
+    if (capture != null) return // start, cancel, start again in quick succession: the first start already opened it
     val cap = RecordingCap(rec.capSeconds)
     val c = AudioCapture(cap) { main.post { if (_state.value is DotState.Recording) stop() } }
     try {
@@ -187,11 +189,20 @@ class DictationController(private val app: VoiceXApp) {
     if (BuildConfig.DEBUG) {
       // Emulator testing only (compiled out of release builds): the emulator's microphone hears nothing, so a WAV
       // pushed to files/debug_input.wav stands in for the recording.
-      val f = java.io.File(app.filesDir, "debug_input.wav")
+      val f = listOfNotNull(app.filesDir, app.getExternalFilesDir(null)).map { java.io.File(it, "debug_input.wav") }.firstOrNull { it.exists() } ?: java.io.File(app.filesDir, "debug_input.wav")
       if (f.isFile) pcm = runCatching { com.voicex.app.engine.WavReader.readMono16k(f.inputStream()) }.getOrDefault(pcm)
     }
-    _state.value = DotState.Transcribing
-    transcribeJob = app.scope.launch { transcribe(pcm) }
+    _state.value = DotState.Transcribing()
+    transcribeJob = app.scope.launch {
+      val note = app.scope.launch {
+        app.engine.testing.collect { if (_state.value is DotState.Transcribing) _state.value = DotState.Transcribing(if (it) "Testing speed…" else null) }
+      }
+      try {
+        transcribe(pcm)
+      } finally {
+        note.cancel()
+      }
+    }
   }
 
   /** Long-press while recording, or the notification's Cancel: discards the audio. */
@@ -202,6 +213,7 @@ class DictationController(private val app: VoiceXApp) {
     c?.cancel()
     DictationService.stop(app)
     if (_state.value is DotState.Transcribing) {
+      AppLog.i(TAG, "transcription cancelled")
       app.engine.abort()
       transcribeJob?.cancel()
     }
@@ -226,6 +238,8 @@ class DictationController(private val app: VoiceXApp) {
       } catch (e: CancelledException) {
         _state.value = DotState.Idle
         return
+      } catch (e: CancellationException) {
+        throw e // cancel() has already reset the dot; a new recording may be running by now
       } catch (e: NoModelException) {
         _state.value = DotState.Error(noModelKind())
         return

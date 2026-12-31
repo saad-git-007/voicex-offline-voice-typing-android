@@ -37,6 +37,17 @@ sealed interface DownloadState {
   data class Done(val spec: ModelSpec) : DownloadState
 
   data class Failed(val spec: ModelSpec, val message: String) : DownloadState
+
+  /** The model this state is about; null when it isn't about one. */
+  val model: ModelSpec?
+    get() =
+      when (this) {
+        is Downloading -> spec
+        is Verifying -> spec
+        is Done -> spec
+        is Failed -> spec
+        Idle, WaitingForWifi -> null
+      }
 }
 
 /**

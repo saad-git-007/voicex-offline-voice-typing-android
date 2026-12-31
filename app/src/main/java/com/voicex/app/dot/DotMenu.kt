@@ -17,14 +17,15 @@ import android.widget.TextView
 import com.voicex.app.model.Lang
 
 /**
- * The dot's double-tap menu: English / the Whisper language (اردو Urdu by default) / Hide. A small overlay window of its own, shown next to the dot and
- * closed by a choice, a touch anywhere else, or the keyboard closing.
+ * The dot's double-tap menu: the languages (when there is more than one to pick from) / Hide / Settings. A small overlay
+ * window of its own, shown next to the dot and closed by a choice, a touch anywhere else, or the keyboard closing.
  */
 class DotMenu(
   private val context: Context,
   private val wm: WindowManager,
   private val onLanguage: (Lang) -> Unit,
   private val onHide: () -> Unit,
+  private val onSettings: () -> Unit,
 ) {
   private var view: View? = null
 
@@ -40,7 +41,7 @@ class DotMenu(
    * [windowType] matches the dot's window (accessibility overlay or app overlay).
    */
   @SuppressLint("ClickableViewAccessibility")
-  fun show(current: Lang, label: (Lang) -> String, dotX: Int, dotY: Int, dotSize: Int, windowType: Int) {
+  fun show(langs: List<Lang>, current: Lang, label: (Lang) -> String, dotX: Int, dotY: Int, dotSize: Int, windowType: Int) {
     dismiss()
     val list =
       LinearLayout(context).apply {
@@ -54,11 +55,12 @@ class DotMenu(
         setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
         elevation = dp(8f).toFloat()
       }
-    Lang.entries.forEach { l ->
+    langs.forEach { l ->
       list.addView(item(label(l), selected = l == current) { dismiss(); onLanguage(l) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
-    list.addView(View(context).apply { setBackgroundColor(Color.argb(50, 255, 255, 255)) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1f)).apply { setMargins(dp(8f), dp(4f), dp(8f), dp(4f)) })
+    if (langs.isNotEmpty()) list.addView(View(context).apply { setBackgroundColor(Color.argb(50, 255, 255, 255)) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1f)).apply { setMargins(dp(8f), dp(4f), dp(8f), dp(4f)) })
     list.addView(item("Hide until next keyboard", selected = false, muted = true) { dismiss(); onHide() }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    list.addView(item("⚙\uFE0E  Settings", selected = false, muted = true, indent = false) { dismiss(); onSettings() }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     list.setOnTouchListener { _, e ->
       if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) dismiss()
       false
@@ -70,7 +72,7 @@ class DotMenu(
     val screen = wm.currentWindowMetrics.bounds
     val gap = dp(8f)
     // above the dot when there is room (the keyboard is below it), otherwise below
-    val y = if (dotY - gap - h >= dp(24f)) dotY - gap - h else dotY + dotSize + gap
+    val y = if (dotY - gap - h >= dp(24f)) dotY - gap - h else (dotY + dotSize + gap).coerceAtMost((screen.height() - h - gap).coerceAtLeast(0))
     val x = (dotX + dotSize / 2 - w / 2).coerceIn(dp(8f), (screen.width() - w - dp(8f)).coerceAtLeast(dp(8f)))
     val p =
       WindowManager.LayoutParams(
@@ -91,9 +93,9 @@ class DotMenu(
     runCatching { wm.addView(list, p) }.onSuccess { view = list }
   }
 
-  private fun item(text: String, selected: Boolean, muted: Boolean = false, onClick: () -> Unit): View =
+  private fun item(text: String, selected: Boolean, muted: Boolean = false, indent: Boolean = true, onClick: () -> Unit): View =
     TextView(context).apply {
-      this.text = if (selected) "✓  $text" else "     $text"
+      this.text = if (selected) "✓  $text" else if (indent) "     $text" else text
       // the Urdu label must not flip the row to right-to-left: every row reads (and aligns) left to right
       textDirection = View.TEXT_DIRECTION_LTR
       textAlignment = View.TEXT_ALIGNMENT_VIEW_START

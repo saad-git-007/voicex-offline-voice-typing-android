@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * VoiceX's own log, shown in Settings → Logs. Every entry also goes to logcat.
  *
- *  - Activity: successes (OK) and problems (WARN/ERROR), kept in files/logs/activity.log (newest 10 only).
+ *  - Activity: successes (OK) and problems (WARN/ERROR), kept in files/logs/activity.log (newest [MAX_ENTRIES]).
  *  - Crashes: uncaught Java exceptions (files/logs/crash-*.txt) plus Android's exit records for this app, which
  *    include native crashes (e.g. inside ggml / transcribe.cpp) with their tombstone trace.
  *  - Session: this process's logcat (includes transcribe.cpp's native messages).
@@ -33,8 +33,9 @@ object AppLog {
   }
 
   private val FMT = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US) }
-  /** Logs auto-delete: only the newest [MAX_ENTRIES] activity entries and crash reports are kept. */
-  const val MAX_ENTRIES = 10
+  /** Logs auto-delete: only the newest [MAX_ENTRIES] activity entries and [MAX_CRASHES] crash reports are kept. */
+  const val MAX_ENTRIES = 300
+  const val MAX_CRASHES = 10
   private var dir: File? = null
   private val buffer = ArrayDeque<Entry>()
   private val _entries = MutableStateFlow<List<Entry>>(emptyList())
@@ -116,10 +117,10 @@ object AppLog {
 
   data class Crash(val time: Long, val title: String, val body: String)
 
-  /** Deletes all but the newest [MAX_ENTRIES] saved crash reports. */
+  /** Deletes all but the newest [MAX_CRASHES] saved crash reports. */
   private fun pruneCrashFiles(d: File) {
     d.listFiles { f -> f.name.startsWith("crash-") }?.sortedByDescending { it.name.removePrefix("crash-").removeSuffix(".txt").toLongOrNull() ?: it.lastModified() }
-      ?.drop(MAX_ENTRIES)?.forEach { it.delete() }
+      ?.drop(MAX_CRASHES)?.forEach { it.delete() }
   }
 
   /** Saved Java crashes plus Android's records of how earlier VoiceX processes ended (native crashes, ANRs). */
@@ -151,18 +152,23 @@ object AppLog {
         })
       }
     }
-    return out.sortedByDescending { it.time }.take(MAX_ENTRIES)
+    return out.sortedByDescending { it.time }.take(MAX_CRASHES)
   }
 
   fun clearCrashes() {
     dir?.listFiles { f -> f.name.startsWith("crash-") }?.forEach { it.delete() }
   }
 
-  /** This process's logcat (apps may read their own log lines). */
+  /** Android's own window and drawing messages: on Samsung phones hundreds per second, burying everything else. */
+  private val NOISE = Regex("""^\S+ \S+ [VDI]/(View|ViewRootImpl|VRI\[|BLASTBufferQueue|BufferQueue|Surface|InsetsController|InsetsSourceConsumer|WindowOnBackDispatcher|WindowManager|HWUI|InputTransport|InputMethodManager|ImeTracker|ImeFocusController|A11yInputMethod|Choreographer|NativeCustomFrequencyManager)""")
+
+  internal fun isNoise(line: String) = NOISE.containsMatchIn(line)
+
+  /** This process's logcat (apps may read their own log lines), without [NOISE]. */
   fun sessionLog(): String =
     runCatching {
       val p = ProcessBuilder("logcat", "-d", "-v", "time", "--pid=${Process.myPid()}").redirectErrorStream(true).start()
-      p.inputStream.bufferedReader().readText().takeLast(300_000)
+      p.inputStream.bufferedReader().useLines { l -> l.filterNot(::isNoise).joinToString("\n") }.takeLast(300_000)
     }.getOrElse { "Could not read logcat: ${it.message}" }
 
   fun format(time: Long): String = FMT.get()!!.format(Date(time))

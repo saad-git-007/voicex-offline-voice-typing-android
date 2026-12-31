@@ -6,6 +6,7 @@ import com.voicex.app.engine.AsrEngine
 import com.voicex.app.history.HistoryStore
 import com.voicex.app.model.Lang
 import com.voicex.app.model.ModelDownloader
+import com.voicex.app.model.ModelFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +29,8 @@ class VoiceXApp : Application() {
     super.onCreate()
     AppLog.init(this)
     settings = Settings(this)
+    settings.keepEnglishModel { ModelFiles.isPresent(this, it) || ModelFiles.partFile(this, it).exists() }
+    settings.keepSecondEngine { ModelFiles.isPresent(this, it) }
     engine = AsrEngine(this, settings)
     downloader = ModelDownloader(this)
     history = HistoryStore(this, settings)

@@ -41,6 +41,7 @@ import com.voicex.app.engine.BenchmarkResult
 import com.voicex.app.model.DownloadState
 import com.voicex.app.model.ModelDownloadService
 import com.voicex.app.model.Lang
+import com.voicex.app.model.Accuracy
 import com.voicex.app.model.ModelFiles
 import com.voicex.app.model.ModelSpec
 
@@ -57,7 +58,7 @@ object Checks {
   fun model(app: VoiceXApp) = ModelFiles.isPresent(app, ModelSpec.active(app.settings))
 }
 
-private val STEPS = listOf("welcome", "mic", "notifications", "accessibility", "overlay", "model", "benchmark", "done")
+private val STEPS = listOf("welcome", "language", "mic", "notifications", "accessibility", "overlay", "model", "benchmark", "done")
 
 @Composable
 fun SetupWizard(app: VoiceXApp, startStep: String?, onDone: () -> Unit, onBack: () -> Unit) {
@@ -74,6 +75,7 @@ fun SetupWizard(app: VoiceXApp, startStep: String?, onDone: () -> Unit, onBack: 
     key(tick) {
       when (step) {
         "welcome" -> WelcomeStep()
+        "language" -> LanguageStep(app)
         "mic" -> MicStep(ctx)
         "notifications" -> NotificationStep(ctx)
         "accessibility" -> AccessibilityStep(ctx)
@@ -97,13 +99,22 @@ private fun key(k: Int, content: @Composable () -> Unit) = androidx.compose.runt
 @Composable
 private fun WelcomeStep() {
   SectionCard("How it works") {
-    Muted("A small dot appears just above your keyboard (Samsung Keyboard, Gboard, any keyboard). Tap it, speak, tap again: your words are transcribed on this phone and copied to the clipboard.")
+    Muted("A small dot appears just above your keyboard (Samsung Keyboard, Gboard, any keyboard). Tap it, speak, tap again: your words are transcribed on this phone, copied to the clipboard and inserted where you're typing.")
   }
   SectionCard("Privacy") {
-    Text("• Speech is transcribed entirely on this phone by NVIDIA Parakeet. Audio and text never leave it.")
+    Text("• Speech is transcribed entirely on this phone by a speech model you download once. Audio and text never leave it.")
     Text("• The accessibility service only notices when a keyboard window is open and where it is. It does not read, store or send anything on your screen.")
-    Text("• The one exception is the optional Auto-paste (off by default), which inserts your dictation into the field you're typing in.")
+    Text("• The one exception is Auto-paste, which inserts your dictation into the field you're typing in. It is on by default; you can turn it off in Settings → Output.")
     Text("• The internet is used once, to download the speech model from Hugging Face.")
+  }
+}
+
+@Composable
+private fun LanguageStep(app: VoiceXApp) {
+  var choice by remember { mutableStateOf(LanguageChoice.of(app)) }
+  SectionCard("Which language do you want to dictate in?") {
+    LanguageSelector(app, choice) { choice = LanguageChoice.of(app) }
+    Muted("Start with one; you can add the other later on the home screen or in Settings. With both downloaded, double-tap the dot to switch.")
   }
 }
 
@@ -154,7 +165,7 @@ private fun AccessibilityStep(ctx: Context) {
     }
   }
   SectionCard("What this service can see") {
-    Muted("Only whether a keyboard window is open and its position on screen. It does not read, store or send on-screen text. Auto-paste (off by default) is the only feature that touches a text field, and only the one you're typing in.")
+    Muted("Only whether a keyboard window is open and its position on screen. It does not read, store or send on-screen text. Auto-paste (on by default; Settings → Output turns it off) is the only feature that touches a text field, and only the one you're typing in.")
   }
 }
 
@@ -174,20 +185,28 @@ private fun OverlayStep(ctx: Context, app: VoiceXApp) {
 }
 
 @Composable
-fun ModelPicker(app: VoiceXApp) {
+fun ModelPicker(app: VoiceXApp, onChange: (ModelSpec) -> Unit) {
   var model by remember { mutableStateOf(app.settings.modelId) }
+  val pick = { spec: ModelSpec ->
+    model = spec.id
+    app.settings.modelId = spec.id
+    app.engine.refreshBenchmark()
+    onChange(spec)
+  }
   ModelSpec.english.forEach { spec ->
     Row(
-      Modifier.fillMaxWidth().selectable(selected = model == spec.id, onClick = { model = spec.id; app.settings.modelId = spec.id; app.engine.refreshBenchmark() }).padding(vertical = 2.dp),
+      Modifier.fillMaxWidth().selectable(selected = model == spec.id, onClick = { pick(spec) }).padding(vertical = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      RadioButton(selected = model == spec.id, onClick = { model = spec.id; app.settings.modelId = spec.id; app.engine.refreshBenchmark() })
+      RadioButton(selected = model == spec.id, onClick = { pick(spec) })
       Column {
         Text(spec.label)
         Muted(spec.blurb + if (ModelFiles.isPresent(app, spec)) "  ·  downloaded" else "")
+        Accuracy.label(spec, "en")?.let { WerText(it) }
       }
     }
   }
+  Accuracy.note("en")?.let { Muted(it) }
 }
 
 @Composable
@@ -200,7 +219,9 @@ fun DownloadControls(app: VoiceXApp, spec: ModelSpec = ModelSpec.active(app.sett
     Text("Download on Wi-Fi only", modifier = Modifier.weight(1f))
     Switch(checked = wifiOnly, onCheckedChange = { wifiOnly = it; app.settings.wifiOnly = it })
   }
-  when (val s = st) {
+  // Settings shows two of these; a download of the other card's model isn't this card's business
+  val other = st.model?.takeIf { it != spec }
+  when (val s = if (other == null) st else DownloadState.Idle) {
     is DownloadState.Downloading -> {
       LinearProgressIndicator(progress = { s.fraction }, modifier = Modifier.fillMaxWidth())
       Muted("%.0f of %.0f MB  ·  %.1f MB/s".format(s.bytes / 1e6, s.total / 1e6, s.bytesPerSec / 1e6))
@@ -217,7 +238,9 @@ fun DownloadControls(app: VoiceXApp, spec: ModelSpec = ModelSpec.active(app.sett
     }
     else -> {
       if (present) StatusLine(true, "${spec.label} downloaded and verified")
-      else {
+      else if (other != null && (st is DownloadState.Downloading || st is DownloadState.Verifying)) {
+        Muted("${other.label} is downloading. ${spec.label} can be downloaded after that.") // one at a time
+      } else {
         val partial = ModelFiles.partFile(app, spec).length()
         Button(onClick = { ModelDownloadService.start(ctx, spec) }) { Text(if (partial > 0) "Resume download (%.0f MB done)".format(partial / 1e6) else "Download ${spec.label}") }
       }
@@ -229,14 +252,15 @@ fun DownloadControls(app: VoiceXApp, spec: ModelSpec = ModelSpec.active(app.sett
 private fun ModelStep(app: VoiceXApp) {
   SectionCard("Speech model") {
     if (app.settings.language == Lang.WHISPER) {
-      val second = ModelSpec.forLang(Lang.WHISPER, app.settings)
-      val name = if (second == ModelSpec.COHERE_NANO_Q5) "Cohere Transcribe 2 Nano" else "OpenAI Whisper large-v3-turbo"
-      Muted("${app.settings.langLabel(Lang.WHISPER)} uses $name, downloaded once from Hugging Face into VoiceX's private storage and checked against its SHA-256.")
-      DownloadControls(app, second)
+      var choice by remember { mutableStateOf(LanguageChoice.of(app)) }
+      Muted("The model for ${app.settings.langLabel(Lang.WHISPER)}, downloaded once from Hugging Face into VoiceX's private storage and checked against its SHA-256.")
+      SecondModelPicker(app, choice) { choice = LanguageChoice.of(app) }
+      androidx.compose.runtime.key(choice) { DownloadControls(app) }
     } else {
-      Muted("NVIDIA Parakeet Unified EN 0.6B (or Cohere Transcribe 2 Nano), downloaded once from Hugging Face into VoiceX's private storage and checked against its SHA-256.")
-      ModelPicker(app)
-      DownloadControls(app)
+      Muted("The English model, downloaded once from Hugging Face into VoiceX's private storage and checked against its SHA-256.")
+      var english by remember { mutableStateOf(ModelSpec.forLang(Lang.EN, app.settings)) }
+      ModelPicker(app) { english = it }
+      DownloadControls(app, english)
     }
   }
 }
@@ -247,7 +271,11 @@ fun BenchmarkPanel(app: VoiceXApp, autoStart: Boolean) {
   val lines by app.engine.benchLines.collectAsState()
   val error by app.engine.benchError.collectAsState()
   val result by app.engine.benchResult.collectAsState()
-  val present = Checks.model(app)
+  // a download finishing or another model being picked elsewhere on the screen changes what can be benchmarked
+  val download by app.downloader.state.collectAsState()
+  var changes by remember { mutableStateOf(0) }
+  LaunchedEffect(Unit) { app.settings.changes.collect { changes++ } }
+  val present = remember(download, changes) { Checks.model(app) }
   // the engine guards against a second concurrent run, so recomposition can't start two
   LaunchedEffect(Unit) { if (autoStart && present && result == null) app.engine.startBenchmark(app.scope) }
   if (!present) Muted("Download the model first.")
@@ -291,10 +319,10 @@ private fun BenchmarkStep(app: VoiceXApp) {
 private fun DoneStep() {
   SectionCard("You're set") {
     Text("Open any app and tap a text field. The dot appears just above the keyboard.")
-    Text("• Tap: start. Tap again: stop and copy.")
-    Text("• Press and hold: record while you hold; let go to transcribe.")
-    Text("• Double-tap: switch language, or hide until the keyboard opens again.")
-    Text("• Long-press while recording: cancel.")
+    Text("• Tap: start. Tap again: stop, copy and insert the text.")
+    Text("• Press and hold: record while you hold; let go to transcribe. Slide away before letting go to cancel.")
+    Text("• Double-tap: menu to switch language, hide until the keyboard opens again, or open Settings.")
+    Text("• Long-press while a tapped recording runs: cancel.")
     Text("• Drag: move it. VoiceX remembers where.")
     Muted("Orange dot = something needs attention: tap it.")
   }

@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    intent.getStringExtra(EXTRA_STEP)?.let { screen = Screen.Setup(it) }
+    if (intent.hasExtra(EXTRA_STEP) || intent.hasExtra(EXTRA_SETTINGS)) screen = startScreen(intent, application as VoiceXApp)
   }
 
   private fun startScreen(intent: Intent?, app: VoiceXApp): Screen {
@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     return when {
       step != null -> Screen.Setup(step)
       !app.settings.setupDone -> Screen.Setup(null)
+      intent?.getBooleanExtra(EXTRA_SETTINGS, false) == true -> Screen.Settings
       else -> Screen.Home
     }
   }
@@ -74,5 +75,8 @@ class MainActivity : ComponentActivity() {
 
   companion object {
     const val EXTRA_STEP = "step"
+
+    /** Opens the settings page (the dot menu's "Settings"). */
+    const val EXTRA_SETTINGS = "settings"
   }
 }

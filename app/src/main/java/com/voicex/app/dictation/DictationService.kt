@@ -25,6 +25,7 @@ class DictationService : Service() {
     val controller = (application as VoiceXApp).dictation
     when (intent?.action) {
       ACTION_START -> {
+        startsPending = (startsPending - 1).coerceAtLeast(0)
         try {
           startForeground(Notifications.ID_DICTATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: Exception) {
@@ -65,7 +66,21 @@ class DictationService : Service() {
     const val ACTION_STOP = "com.voicex.app.STOP"
     const val ACTION_CANCEL = "com.voicex.app.CANCEL"
 
+    /** Starts requested but not yet delivered to [onStartCommand]. Main thread only. */
+    private var startsPending = 0
+
+    fun start(context: Context) {
+      context.startForegroundService(Intent(context, DictationService::class.java).setAction(ACTION_START))
+      startsPending++
+    }
+
+    /**
+     * Android kills an app that stops a service between startForegroundService() and startForeground(), e.g. when a
+     * double-tap cancels the recording its first tap started. While a start is on its way this does nothing: the
+     * service then goes to the foreground, and [DictationController.onForeground] stops it, as nothing is recording.
+     */
     fun stop(context: Context) {
+      if (startsPending > 0) return
       context.stopService(Intent(context, DictationService::class.java))
     }
   }

@@ -3,6 +3,8 @@ package com.voicex.app
 import android.content.Context
 import android.content.SharedPreferences
 import com.voicex.app.model.Lang
+import com.voicex.app.model.ModelSpec
+import com.voicex.app.model.SecondEngine
 import com.voicex.app.model.WhisperLanguages
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,7 +43,7 @@ class Settings(context: Context) {
     set(v) = prefs.edit().putInt(K_CAP, v.coerceIn(CAP_MIN, CAP_MAX)).apply()
 
   var autoPaste: Boolean
-    get() = prefs.getBoolean(K_AUTO_PASTE, false)
+    get() = prefs.getBoolean(K_AUTO_PASTE, true)
     set(v) = prefs.edit().putBoolean(K_AUTO_PASTE, v).apply()
 
   /** Rewrite known terms into their official transliteration (experimental, off by default). */
@@ -50,11 +52,11 @@ class Settings(context: Context) {
     set(v) = prefs.edit().putBoolean(K_TRANSLITERATION, v).apply()
 
   var trailingSpace: Boolean
-    get() = prefs.getBoolean(K_TRAILING_SPACE, false)
+    get() = prefs.getBoolean(K_TRAILING_SPACE, true)
     set(v) = prefs.edit().putBoolean(K_TRAILING_SPACE, v).apply()
 
   var modelId: String
-    get() = prefs.getString(K_MODEL, "Q5_K_M") ?: "Q5_K_M"
+    get() = prefs.getString(K_MODEL, null) ?: ModelSpec.DEFAULT_ENGLISH.id
     set(v) = prefs.edit().putString(K_MODEL, v).apply()
 
   /** Dictation language; switched from Settings or the dot's long-press menu. */
@@ -67,10 +69,21 @@ class Settings(context: Context) {
     get() = prefs.getString(K_WHISPER_LANGUAGE, null)?.takeIf { it in WhisperLanguages.codes } ?: WhisperLanguages.DEFAULT
     set(v) = prefs.edit().putString(K_WHISPER_LANGUAGE, v).apply()
 
-  /** Use Cohere Transcribe 2 Nano instead of Whisper for the second language, when Cohere knows it. Off by default. */
-  var cohereSecond: Boolean
-    get() = prefs.getBoolean(K_COHERE_SECOND, false)
-    set(v) = prefs.edit().putBoolean(K_COHERE_SECOND, v).apply()
+  /** The model family for the second language: the user's choice, else the language's default. It may not know the current language. */
+  var secondEngine: SecondEngine
+    get() = SecondEngine.of(prefs.getString(K_SECOND_ENGINE, null)) ?: SecondEngine.defaultFor(whisperLanguage)
+    set(v) = prefs.edit().putString(K_SECOND_ENGINE, v.key).apply()
+
+  /** Once after an update from 1.5.0 or older: keeps English on Parakeet when that was the default and is downloaded. */
+  fun keepEnglishModel(hasFiles: (ModelSpec) -> Boolean) {
+    ModelSpec.keepEnglishAfterUpdate(prefs.contains(K_MODEL), hasFiles)?.let { modelId = it.id }
+  }
+
+  /** Once after an update from 1.5.0 or older: keeps the second language on the model that is already downloaded. */
+  fun keepSecondEngine(isPresent: (ModelSpec) -> Boolean) {
+    if (prefs.contains(K_SECOND_ENGINE)) return
+    SecondEngine.keepAfterUpdate(whisperLanguage, prefs.getBoolean(K_COHERE_SECOND, false), isPresent)?.let { secondEngine = it }
+  }
 
   /** Language code passed to the model for [lang]. */
   fun langCode(lang: Lang): String = if (lang == Lang.EN) "en" else whisperLanguage
@@ -150,6 +163,15 @@ class Settings(context: Context) {
     prefs.edit().putStringSet(crashedKey(modelFile), crashedEngines(modelFile) + kind).commit()
   }
 
+  /** Accelerators that stopped answering with [modelFile] in this app version; re-running the benchmark clears them. */
+  fun hungEngines(modelFile: String): Set<String> = prefs.getStringSet(hungKey(modelFile), null) ?: emptySet()
+
+  fun addHungEngine(modelFile: String, kind: String) = prefs.edit().putStringSet(hungKey(modelFile), hungEngines(modelFile) + kind).apply()
+
+  fun clearHungEngines(modelFile: String) = prefs.edit().remove(hungKey(modelFile)).apply()
+
+  private fun hungKey(modelFile: String) = "hung_${BuildConfig.VERSION_CODE}_$modelFile"
+
   private fun crashedKey(modelFile: String) = "crashed_${BuildConfig.VERSION_CODE}_$modelFile"
 
   fun dotOffset(landscape: Boolean): Pair<Int, Int>? {
@@ -176,6 +198,7 @@ class Settings(context: Context) {
     const val K_MODEL = "model"
     const val K_LANGUAGE = "language"
     const val K_WHISPER_LANGUAGE = "whisper_language"
+    const val K_SECOND_ENGINE = "second_engine"
     const val K_COHERE_SECOND = "cohere_second"
     const val K_WIFI_ONLY = "wifi_only"
     const val K_BACKEND = "backend"

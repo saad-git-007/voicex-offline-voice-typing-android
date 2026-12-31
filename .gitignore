@@ -11,3 +11,6 @@ build/
 # local-only: machine notes and dependency checkouts/symlinks (scripts/fetch-deps.sh recreates third_party/)
 /ANDROID-SETUP.md
 /third_party/
+
+# cargo output (app/src/main/rust)
+/app/src/main/rust/**/target/

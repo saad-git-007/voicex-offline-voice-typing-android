@@ -18,6 +18,7 @@ import com.voicex.app.audio.RecordingCap
 import com.voicex.app.dictation.DotState
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -35,6 +36,9 @@ class DotView(context: Context, private val listener: Listener) : View(context) 
     fun onDoubleTap()
 
     fun onLongPress()
+
+    /** Finger moved after [onLongPress] fired; [distance] in px from where it went down. */
+    fun onHoldMove(distance: Float)
 
     /** Finger lifted (or the gesture cancelled) after [onLongPress] fired. */
     fun onLongPressUp()
@@ -79,6 +83,13 @@ class DotView(context: Context, private val listener: Listener) : View(context) 
       if (animate) postInvalidateOnAnimation() else invalidate()
     }
 
+  /** Held recording with the finger slid away: letting go discards it. */
+  var cancelArmed = false
+    set(v) {
+      field = v
+      invalidate()
+    }
+
   private var animate = false
 
   /** Pulse margin around the circle, so the recording halo isn't clipped. */
@@ -110,7 +121,8 @@ class DotView(context: Context, private val listener: Listener) : View(context) 
 
   fun label(): String? =
     when (val s = state) {
-      is DotState.Recording -> RecordingCap.formatElapsed(SystemClock.elapsedRealtime() - s.startedAt)
+      is DotState.Recording -> if (cancelArmed) "Release to cancel" else RecordingCap.formatElapsed(SystemClock.elapsedRealtime() - s.startedAt)
+      is DotState.Transcribing -> s.note
       is DotState.Done -> s.label
       is DotState.Info -> s.label
       is DotState.Error -> s.kind.message
@@ -122,7 +134,7 @@ class DotView(context: Context, private val listener: Listener) : View(context) 
   /** Width of the label area for the current state ("0:00" is reserved so the window doesn't jitter). */
   private fun labelSlot(): Int =
     when (state) {
-      is DotState.Recording -> labelWidth("00:00")
+      is DotState.Recording -> if (cancelArmed) labelWidth(label()) else labelWidth("00:00")
       else -> labelWidth(label())
     }
 
@@ -165,6 +177,10 @@ class DotView(context: Context, private val listener: Listener) : View(context) 
         fill.shader = null
         fill.color = Color.rgb(46, 47, 56)
       }
+      is DotState.Recording if cancelArmed -> {
+        fill.shader = null
+        fill.color = Color.rgb(70, 72, 84)
+      }
       is DotState.Recording -> {
         val elapsed = now - st.startedAt
         val warn = RecordingCap(st.capSeconds).phase(elapsed) != RecordingCap.Phase.NORMAL
@@ -178,7 +194,7 @@ class DotView(context: Context, private val listener: Listener) : View(context) 
         halo.alpha = ((if (warn) 0.85f else 0.45f) * (1 - t) * 255).toInt()
         canvas.drawCircle(cx, cy, r + pad * 0.45f * (0.5f + t), halo)
       }
-      DotState.Transcribing -> {
+      is DotState.Transcribing -> {
         fill.shader = LinearGradient(left, pad.toFloat(), left + s, pad + s, BRAND_A, BRAND_B, Shader.TileMode.CLAMP)
       }
       is DotState.Done -> {
@@ -203,7 +219,7 @@ class DotView(context: Context, private val listener: Listener) : View(context) 
     glyphFill.color = glyph.color
     glyphFill.alpha = glyph.alpha
     when (st) {
-      DotState.Transcribing -> {
+      is DotState.Transcribing -> {
         val a = (now % 900) / 900f * 360f
         rect.set(cx - s * 0.24f, cy - s * 0.24f, cx + s * 0.24f, cy + s * 0.24f)
         canvas.drawArc(rect, a, 270f, false, glyph)
@@ -219,12 +235,16 @@ class DotView(context: Context, private val listener: Listener) : View(context) 
         canvas.drawLine(cx, cy - s * 0.20f, cx, cy + s * 0.04f, glyph)
         canvas.drawCircle(cx, cy + s * 0.18f, s * 0.045f, glyphFill)
       }
+      is DotState.Recording if cancelArmed -> {
+        canvas.drawLine(cx - s * 0.15f, cy - s * 0.15f, cx + s * 0.15f, cy + s * 0.15f, glyph)
+        canvas.drawLine(cx + s * 0.15f, cy - s * 0.15f, cx - s * 0.15f, cy + s * 0.15f, glyph)
+      }
       else -> drawMic(canvas, cx, cy, s, fill.color)
     }
 
     // language badge, bottom-right on the circle
     val b = badgeSource()
-    if (b != null && (st == DotState.Idle || st is DotState.Recording)) {
+    if (b != null && (st == DotState.Idle || (st is DotState.Recording && !cancelArmed))) {
       badgeText.textSize = s * 0.2f
       val bw = badgeText.measureText(b) + s * 0.14f
       val bh = s * 0.3f
@@ -293,6 +313,7 @@ class DotView(context: Context, private val listener: Listener) : View(context) 
           dragging = true
           removeCallbacks(longPress)
         }
+        if (longPressed) listener.onHoldMove(hypot(e.rawX - downX, e.rawY - downY))
         if (dragging) {
           listener.onDrag((e.rawX - lastX).toInt(), (e.rawY - lastY).toInt())
           lastX += (e.rawX - lastX).toInt()

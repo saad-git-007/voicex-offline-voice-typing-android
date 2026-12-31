@@ -196,6 +196,79 @@ class TransliterationTest {
     assertEquals("abuse occurs in the area of products", t("abuse occurs in the area of products"))
   }
 
+  @Test fun sadhirMajilisAndDilSaga() {
+    assertEquals(
+      "Assalām ‘Alaikum how are you doing? Can you please talk to Ṣadr Majlis Khuddāmul Ahmadiyya on arranging a meeting with Nāẓim Tarbiyat and Waqf Nau? " +
+        "Also please talk to Afsar Jalsa Sālāna and Afsar Jalsa Gāh so we can hold our Tarbiyat meeting properly and on time with Ṣadr ṣāḥib and Qā’id ṣāḥib.",
+      t("Assalamu alaikum how are you doing? Can you please talk to Sadhir Majilis Khuddamul Ahmadiyya on arranging a meeting with Nazim Tarbiyat and Wakfe Noah? " +
+        "Also please talk to Afsar Dalsa Salana and Afsar Dil Saga so we can hold our Tarpiyat meeting properly and on time with Sadhir Sahib and Qaid Sahib."),
+    )
+    for (said in listOf("Wakfe Noah", "Waqf-e-Noah", "Waqf Noah", "Waqfe Now")) assertEquals(said, "Waqf Nau", t(said))
+    val english = "Noah is here now. The saga of Dalton, a sadder story."
+    assertEquals(english, t(english))
+  }
+
+  @Test fun wakfiNawaAfsardilAndSadh() {
+    for (said in listOf("Wakfi Nawa", "Wakfe Nawa", "Waqfi Nau", "Wakfi Noah")) assertEquals(said, "Waqf Nau", t(said))
+    for (said in listOf("Afsardil Sa Gha", "Afsardil Saga", "Afsar Dil Sa Gha", "Afsar Jalsa Gha", "Afsar Jalsa Gah")) assertEquals(said, "Afsar Jalsa Gāh", t(said))
+    for (said in listOf("Sadh ṣāḥib", "Sadh Sahib", "Sadh Sab", "Sad Sahib")) assertEquals(said, "Please tell Ṣadr ṣāḥib.", t("Please tell $said."))
+    val english = "A sad day for the saga. Dill is a herb."
+    assertEquals(english, t(english))
+  }
+
+  @Test fun guidesabAndKitesap() {
+    for (said in listOf("Guidesab", "Guide Sab", "Guide Sahib", "Kitesap", "Kite Sap", "Kitesab", "Kite Sahib", "Kaitsap"))
+      assertEquals(said, "Please ask Qā’id ṣāḥib.", t("Please ask $said."))
+    val english = "The guide said the kites are up. A guide's app, a kite."
+    assertEquals(english, t(english))
+  }
+
+  @Test fun qaidSahibRunTogether() {
+    for (said in listOf("Kaitsa", "Kaitab", "Kait sa", "Kaidsa", "Kaidab", "Kaidsab", "Khaitsab", "Kaitzap", "Qaidsa", "Qaidab", "Qaidsahib"))
+      assertEquals(said, "Please ask Qā’id ṣāḥib.", t("Please ask $said."))
+    assertEquals("Qā’id said yes.", t("Qaid said yes."))
+    assertEquals("Qā’id sat down.", t("Qaid sat down."))
+    assertEquals("Qā’id about it", t("Qaid about it"))
+  }
+
+  @Test fun urduPhrases() {
+    val cases =
+      listOf(
+        "السلام علیکم ورحمۃ اللہ وبرکاتہ" to "اَلسَّلاَمُ عَلَيْكُم وَرَحْمَةُ اللهِ وَبَرَكَاتُه",
+        "السلام علیکم و رحمت اللہ و برکاتہ" to "اَلسَّلاَمُ عَلَيْكُم وَرَحْمَةُ اللهِ وَبَرَكَاتُه",
+        "السلام علیکم، آپ کیسے ہیں؟" to "اَلسَّلاَمُ عَلَيْكُم، آپ کیسے ہیں؟",
+        "وعلیکم السلام ورحمۃ اللہ وبرکاتہ۔" to "وعَلَيْكُم اَلسَّلاَم وَرَحْمَةُ اللهِ وَبَرَكَاتُه۔",
+        "و علیکم السلام و رحمۃ اللہ و برکاتہ" to "وعَلَيْكُم اَلسَّلاَم وَرَحْمَةُ اللهِ وَبَرَكَاتُه",
+        "آمین، ثم آمین، یا رب العالمین۔" to "آمين ثم آمین يا رب العالمين۔",
+        "الحمدللہ علی ذالک" to "الْحَمْدُ لِلَّهِ عَلَىٰ ذَٰلِكَ",
+        "الحمد لله على ذلك" to "الْحَمْدُ لِلَّهِ عَلَىٰ ذَٰلِكَ",
+        "یہ اللہ تعالیٰ کا فضل ہے۔" to "یہ اللہ تعالٰی کا فضل ہے۔",
+        "انا للہ و انا الیہ راجعون" to "إِنَّا لِلّهِ وَإِنَّا إِلَيْهِ رَاجِعونَ",
+        "إنا لله وإنا إليه راجعون" to "إِنَّا لِلّهِ وَإِنَّا إِلَيْهِ رَاجِعونَ",
+        "جزاکم اللہ احسن الجزاء" to "جَزَاكُمُ اللهُ اَحْسَنَ الْجَزَاء",
+        // The same phrase typed with stretched letters and presentation forms.
+        "ﻭﻋَﻠَﻴــْــﻜُﻢ ﺍَﻟﺴَّـــــــﻼَﻡ ﻭَﺭَﺣْﻤَﺔُ ﺍﻟﻠﻪِ ﻭَﺑَﺮَﻛـَـﺎﺗُﻪ" to "وعَلَيْكُم اَلسَّلاَم وَرَحْمَةُ اللهِ وَبَرَكَاتُه",
+      )
+    for ((said, written) in cases) assertEquals(said, written, t(said))
+  }
+
+  @Test fun urduRahmatSpellings() {
+    val rest = "وَرَحْمَةُ اللهِ وَبَرَكَاتُه"
+    for (r in listOf("ورحمتہ اللہ وبرکاتہ", "و رحمتہ اللہ و برکاتہ", "ورحمتہ اللہ و برکاتہ", "ورحمۃ اللہ وبرکاتہ", "ورحمت اللہ وبرکاتہ", "ورحمة الله وبركاته")) {
+      assertEquals(r, "وعَلَيْكُم اَلسَّلاَم $rest", t("وعلیکم السلام $r"))
+      // As reported: the first half already has its vowel marks.
+      assertEquals(r, "وعَلَيْكُم اَلسَّلاَم $rest", t("وعَلَيْكُم اَلسَّلاَم $r"))
+      assertEquals(r, "اَلسَّلاَمُ عَلَيْكُم $rest", t("السلام علیکم $r"))
+    }
+    assertEquals("اللہ کی رحمت ہو", t("اللہ کی رحمت ہو"))
+  }
+
+  @Test fun urduOtherTextUntouched() {
+    for (s in listOf("اللہ کا شکر ہے۔", "آمین", "اسلام ایک مذہب ہے۔", "الحمدللہ، سب ٹھیک ہے۔", "جزاکم اللہ", "وہ کل آئے گا۔ السلام۔ علیکم"))
+      assertEquals(s, t(s))
+    for ((phrase, _) in com.voicex.app.output.UrduPhrases.PHRASES) assertEquals(phrase, t(phrase))
+  }
+
   @Test fun everyTermMapsToItself() {
     for (term in Transliteration.TERMS + Transliteration.DERIVED_TERMS) assertEquals(term, t(term))
   }

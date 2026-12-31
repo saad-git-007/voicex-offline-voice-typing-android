@@ -1,12 +1,13 @@
 import java.util.Properties
+import javax.inject.Inject
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
 }
 
-val voicexVersionName = "1.5.0"
-val voicexVersionCode = 7
+val voicexVersionName = "1.6.0"
+val voicexVersionCode = 8
 
 // Optional accelerator SDKs, see scripts/fetch-deps.sh. Each backend is switched on when its files exist.
 val thirdParty = rootProject.file("third_party")
@@ -107,6 +108,42 @@ android {
 
 kotlin { jvmToolchain(17) }
 
+/** Builds libvoicex_tiny.so (TinyASR + its JNI layer) with cargo. Needs the Rust target aarch64-linux-android. */
+abstract class CargoBuildTiny @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+  @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+  @get:Internal abstract val crateDir: DirectoryProperty
+  @get:Internal abstract val targetDir: DirectoryProperty
+  @get:Internal abstract val ndkBin: DirectoryProperty
+  @get:Input abstract val cargo: Property<String>
+  @get:Input abstract val ndkVersion: Property<String>
+  @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun build() {
+    val triple = "aarch64-linux-android"
+    exec.exec {
+      workingDir(crateDir)
+      environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", ndkBin.file("${triple}31-clang").get().asFile.path)
+      environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS", "-Clink-arg=-Wl,-z,max-page-size=16384")
+      commandLine(cargo.get(), "build", "--release", "--locked", "--target", triple, "--target-dir", targetDir.get().asFile.path)
+    }
+    val lib = targetDir.file("$triple/release/libvoicex_tiny.so").get().asFile
+    lib.copyTo(outputDir.file("arm64-v8a/libvoicex_tiny.so").get().asFile, overwrite = true)
+  }
+}
+
+val cargoBuildTiny = tasks.register<CargoBuildTiny>("cargoBuildTiny") {
+  val rust = layout.projectDirectory.dir("src/main/rust")
+  sources.from(fileTree(rust) { exclude("**/target/**") })
+  crateDir = rust.dir("voicex-tiny")
+  targetDir = layout.buildDirectory.dir("cargo")
+  ndkBin = androidComponents.sdkComponents.ndkDirectory.map { it.dir("toolchains/llvm/prebuilt/linux-x86_64/bin") }
+  ndkVersion = android.ndkVersion
+  // Android Studio starts without the shell's PATH, so look in cargo's usual place first
+  cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo").let { if (it.exists()) it.path else "cargo" }
+}
+androidComponents.onVariants { v -> v.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuildTiny, CargoBuildTiny::outputDir) }
+
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.core.ktx)
@@ -131,7 +168,7 @@ dependencies {
 
 // Host JNI smoke test: point it at a host build of libvoicex_jni.so + the model (see README, "Tests")
 tasks.withType<Test>().configureEach {
-  listOf("voicex.hostLib", "voicex.model", "voicex.urModel", "voicex.clip").forEach { k ->
+  listOf("voicex.hostLib", "voicex.model", "voicex.urModel", "voicex.tinyLib", "voicex.tinyEn", "voicex.tinyUr", "voicex.clip").forEach { k ->
     System.getProperty(k)?.let { systemProperty(k, it) }
   }
 }

@@ -5,3 +5,5 @@
 # Services / receivers referenced from the manifest are kept by AAPT2 rules; the accessibility service
 # config XML refers to the service by name too.
 -keep class com.voicex.app.dot.DotAccessibilityService { *; }
+
+-keep class com.voicex.app.engine.TinyAsrNative { *; }

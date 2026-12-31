@@ -7,7 +7,7 @@
 <p align="center">
   <b>Offline, on-device voice typing for any Android keyboard.</b><br>
   Tap a floating dot, speak, and your words land on the clipboard (or straight into the text field).<br>
-  English, plus your choice of about 100 other languages. Powered by NVIDIA Parakeet and OpenAI Whisper running locally on the Snapdragon NPU, GPU or CPU. No cloud, no account.
+  English, plus your choice of about 100 other languages. Powered by Cohere Transcribe, NVIDIA Parakeet and OpenAI Whisper running locally on the Snapdragon NPU, GPU or CPU. No cloud, no account.
 </p>
 
 <p align="center">
@@ -40,37 +40,51 @@
 
 ## Why
 
-Built-in voice typing on most phones either sends audio to a server or is tied to one keyboard. VoiceX works **next to whatever keyboard you already use** (Samsung Keyboard, Gboard, SwiftKey…) and transcribes **entirely on the phone** with [NVIDIA Parakeet Unified EN 0.6B](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) for English and [OpenAI Whisper large-v3-turbo](https://huggingface.co/ggerganov/whisper.cpp) for about 100 other languages, both via [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).
+Built-in voice typing on most phones either sends audio to a server or is tied to one keyboard. VoiceX works **next to whatever keyboard you already use** (Samsung Keyboard, Gboard, SwiftKey…) and transcribes **entirely on the phone** with [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) or [NVIDIA Parakeet Unified EN 0.6B](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf) for English and [OpenAI Whisper large-v3-turbo](https://huggingface.co/ggerganov/whisper.cpp) for about 100 other languages, all via [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).
 
 ## Features
 
 - **Floating dictation dot.** Appears only while a soft keyboard is open, just above the keyboard's top edge, and disappears with it. Drag it anywhere; its position is remembered separately for portrait and landscape.
-- **Tap or hold to talk.** Tap to record (red pulse plus elapsed time), tap again to transcribe. Or press and hold the dot while you speak and let go to transcribe, walkie-talkie style. The text is copied to the clipboard, and with **auto-paste** inserted at the cursor of the field you're typing in.
+- **Tap or hold to talk.** Tap to record (red pulse plus elapsed time), tap again to transcribe. Or press and hold the dot while you speak and let go to transcribe, walkie-talkie style; slide away from the dot before letting go to cancel. The text is copied to the clipboard, and with **auto-paste** (on by default) inserted at the cursor of the field you're typing in.
 - **Fully offline speech recognition.** Punctuated, capitalised English, and other languages in their own script. Audio and text never leave the device. The internet is used once per language, to download its model.
-- **English plus about 100 other languages.** English uses Parakeet. Other languages use OpenAI Whisper, which transcribes about 100 of them: pick yours in Settings → Language → **Second language** from a searchable list (Français, Español, Deutsch, 中文, 日本語, العربية, हिन्दी…). Double-tap the dot to switch between English and that language; a small badge on the dot shows the current one (EN, FR, ZH…). The menu and badge appear once the Whisper model is downloaded; until then double-tap simply hides the dot. Whisper is slower than Parakeet: on the S23 Ultra, 11.5 s of speech is transcribed in about 14 s (see [Other languages: accuracy and speed](#other-languages-accuracy-and-speed)).
+- **English plus about 100 other languages.** English uses Cohere (recommended) or Parakeet. Other languages use OpenAI Whisper, which transcribes about 100 of them: pick yours in Settings → Language → **Second language** from a searchable list (Français, Español, Deutsch, 中文, 日本語, العربية, हिन्दी…). Double-tap the dot to switch between English and that language; a small badge on the dot shows the current one (EN, FR, ZH…). The language choices and badge appear once the Whisper model is downloaded; until then the double-tap menu only offers to hide the dot or open Settings. Whisper is slower than the English models: on the S23 Ultra, 11.5 s of speech is transcribed in about 14 s (see [Other languages: accuracy and speed](#other-languages-accuracy-and-speed)).
 - **Hardware acceleration with automatic selection.** A built-in benchmark tries every engine the phone has (Hexagon NPU, Adreno GPU via OpenCL and Vulkan, CPU), checks each transcript against the CPU's, and uses the fastest correct one. It also checks each accelerator on long audio and routes recordings to an engine verified for that length.
 - **Never fails silently.** A backend that won't load or errors out falls back to CPU. An accelerator that returns an empty result for real speech is redone on the CPU automatically. An accelerator that crashes the app outright (a native abort can't be caught) is remembered after the restart and never used with that model again (Whisper, for example, is never tried on the Hexagon NPU, where it crashes).
 - **Thoughtful details.** Long-press to cancel, "Nothing heard" when you didn't speak (your clipboard stays untouched), a safety cap (30 s to 15 min, default 5 min, with a warning pulse before it), stops cleanly for phone calls and audio-focus loss, and silence trimming before inference.
-- **Optional Cohere model.** [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (Apache-2.0, 386 MB) can be picked as the English model in Settings → **English model**. It also covers French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish, Chinese, Japanese, Korean, Vietnamese and Arabic: when one of these is your second language, Settings → Language offers to use Cohere for it instead of Whisper. On the PC it transcribed these much faster than Whisper, with accuracy close to Parakeet on English benchmarks.
-- **Model download done right.** Resumable (HTTP range requests), Wi-Fi-only by default, and SHA-256 verified before use. Q5_K_M (541 MB, best accuracy) or Q4_K_M (477 MB, less memory).
+- **Cohere by default for English.** [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (Apache-2.0, 386 MB) is the recommended English model. Parakeet can be picked instead in Settings → **English model**; if you update from an older version with Parakeet downloaded, you keep it. Cohere also covers French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish, Chinese, Japanese, Korean, Vietnamese and Arabic: when one of these is your second language, Settings → Language offers to use Cohere for it instead of Whisper. On the PC it transcribed these much faster than Whisper, with accuracy close to Parakeet on English benchmarks.
+- **Optional TinyASR model.** [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (Apache-2.0) is a 32–33 MB download that runs on the CPU. On a Galaxy S23 Ultra it transcribed the 5.4-second benchmark clip in 138 to 181 ms. It is offered for English and a few second languages; Settings shows it when it knows yours. In English it makes more mistakes than Parakeet and Cohere: 10.1 % of words against 6.9 % and 6.7 %, on 150 sentences of the FLEURS test set on a PC.
+- **Language selection.** Pick your languages in the setup guide, on the home screen or in Settings, then choose a model for each.
+- **Model download done right.** Resumable (HTTP range requests), Wi-Fi-only by default, and SHA-256 verified before use. English: Cohere (386 MB), Parakeet Q5_K_M (541 MB) or Q4_K_M (477 MB), or TinyASR (33 MB).
 - **Settings.** Safety cap, auto-paste (+ trailing space), model, engine override and re-benchmark, CPU threads (pinned to the performance cores), keep-loaded vs. load-on-keyboard-open, dot size/opacity, haptics, local history (last 10), and a **Test transcription** screen with timing readout.
 - **Diagnostics.** Activity log (successes and problems, with timings but never transcript text), crash reports including native crashes, and the session log, each with one-tap **Copy all**.
 - **Guided setup.** A first-run wizard covers permissions, enabling the accessibility service (including Android's *Allow restricted settings* step for sideloaded apps), the model download and the benchmark.
 
 ## Results on a Samsung Galaxy S23 Ultra
 
-Snapdragon 8 Gen 2 (Hexagon v73 NPU, Adreno 740 GPU), Android 17, release build, Q5_K_M model. Benchmark clip: 5.4 s of English speech. Reference transcript (CPU): *"And so, my fellow Americans, ask not."*
+Snapdragon 8 Gen 2 (Hexagon v73 NPU, Adreno 740 GPU), Android 17, release build. Benchmark clip: 5.4 s of English speech. Reference transcript (CPU): *"And so, my fellow Americans, ask not."*
+
+**Cohere Transcribe 2 Nano (recommended)**
+
+| Engine | 5.4 s clip | Speed vs. real time | Transcript | Long-audio check (11 s / 33 s) |
+|---|---:|---:|---|---|
+| **Hexagon NPU** | **204 ms** | **~26×** | ✅ matches CPU (chosen) | ✅ 11 s · ✅ 33 s |
+| CPU (4 performance cores) | 713 ms | ~7.6× | ✅ reference | — |
+| Adreno GPU (OpenCL) | — | — | ❌ wrong text, not used | — |
+
+A real 22.7-second dictation was transcribed on the NPU in 1.4 seconds.
+
+**Parakeet Q5_K_M**
 
 | Engine | 5.4 s clip | Speed vs. real time | Transcript | Long-audio check (11 s / 33 s) |
 |---|---:|---:|---|---|
 | **Hexagon NPU** | **453 ms** | **~12×** | ✅ matches CPU (chosen) | ✅ 11 s · ❌ 33 s → used for recordings up to 11 s |
 | CPU (4 performance cores) | 996 ms | ~5.4× | ✅ reference | — |
 | Adreno GPU (OpenCL) | 1,251 ms | ~4.3× | ✅ matches CPU | ✅ 11 s · ✅ 33 s |
-| Adreno GPU (Vulkan) | — | — | ❌ driver backend error, skipped automatically | — |
+| Adreno GPU (Vulkan) | — | — | ❌ driver doesn't work, not used | — |
 
 An earlier run on the same phone (before the long-audio check existed) measured **NPU 444 ms, CPU 742 ms, OpenCL 1,060 ms**, with the same picks.
 
-**What this means in practice:** short dictations (up to 11 s) are transcribed on the NPU at about 12× real time, so a 10-second sentence is ready in well under a second. On the S23 the NPU returned an empty transcript for a real 30 s dictation, which is what led to the long-audio check: longer recordings now go to an engine verified for that length (the CPU here), and any empty accelerator result is redone on the CPU.
+**What this means in practice for Parakeet:** short dictations (up to 11 s) are transcribed on the NPU at about 12× real time, so a 10-second sentence is ready in well under a second. On the S23 the NPU returned an empty transcript for a real 30 s dictation, which is what led to the long-audio check: longer recordings now go to an engine verified for that length (the CPU here), and any empty accelerator result is redone on the CPU.
 
 <p align="center">
   <img src="docs/screenshots/s23-ultra-benchmark.jpg" width="300" alt="Benchmark results on a Galaxy S23 Ultra">
@@ -88,12 +102,12 @@ Whisper always encodes a 30-second window, padding short clips with silence, and
 
 ## Install
 
-1. Download `VoiceX-1.4.0-release.apk` from [**Releases**](../../releases).
-2. Install it with `adb install VoiceX-1.4.0-release.apk`, or open it on the phone and allow your file manager to install unknown apps.
+1. Download `VoiceX-1.6.0-release.apk` from [**Releases**](../../releases).
+2. Install it with `adb install VoiceX-1.6.0-release.apk`, or open it on the phone and allow your file manager to install unknown apps.
 3. Open VoiceX and follow the setup guide:
    1. allow the **microphone** and **notifications**;
    2. turn on the accessibility service **"VoiceX dictation dot"**. If it's greyed out ("Restricted setting"): App info → **⋮** → **Allow restricted settings**, then turn it on;
-   3. download the model (541 MB, Wi-Fi);
+   3. download the model (386 MB, Wi-Fi);
    4. run the benchmark (about a minute).
 4. Open any app, tap a text field, and tap the dot.
 5. Optional, other languages: Settings → **Language** → download the Whisper model (574 MB) and choose your language under **Second language**. Then double-tap the dot to switch between English and it.
@@ -114,7 +128,8 @@ Whisper always encodes a 30-second window, padding short clips with silence, and
 | Tap (grey) | Start recording |
 | Tap (red) | Stop and transcribe → **Copied** / **Pasted** |
 | Press and hold | Record while you hold; let go to transcribe → **Copied** / **Pasted** |
-| Double-tap | With both language models downloaded: menu with **English** / your other language / Hide until the keyboard opens again. With one model: hide until the keyboard opens again |
+| Slide away while holding | The dot shows **Release to cancel**: let go to discard the audio, or slide back to keep recording |
+| Double-tap | Menu: hide until the keyboard opens again, or open VoiceX's **Settings**. With both language models downloaded it also switches between **English** and your other language |
 | Long-press while recording | Cancel and discard the audio |
 | Drag | Move it (remembered) |
 | Orange dot | Something needs attention (no model, mic denied…): tap it to fix |
@@ -135,7 +150,7 @@ Whisper always encodes a 30-second window, padding short clips with silence, and
 </p>
 
 - The accessibility service listens only for **window changes** and reads only the **type and position** of windows, to find the keyboard. It does **not** read, store or send on-screen text.
-- The single exception is the optional **auto-paste** (off by default). Right after a dictation you started, it inserts the text into the focused field: `ACTION_PASTE` first, then `ACTION_SET_TEXT` at the cursor, and for fields that offer neither (many Jetpack Compose and web text boxes) it types the text through the keyboard connection, as a keyboard would (Android 13+). Password fields are never rewritten.
+- The single exception is the optional **auto-paste** (on by default; Settings → Output turns it off). Right after a dictation you started, it inserts the text into the focused field: `ACTION_PASTE` first, then `ACTION_SET_TEXT` at the cursor, and for fields that offer neither (many Jetpack Compose and web text boxes) it types the text through the keyboard connection, as a keyboard would (Android 13+). Password fields are never rewritten.
 - Speech is processed in memory and discarded. History (last 10 transcripts) is stored only in app-private storage and can be turned off and cleared.
 - Logs record timings and engine names, never transcript text.
 
@@ -158,7 +173,7 @@ Tap ──▶ trim silence ──▶ AsrEngine (Kotlin) ──JNI──▶ trans
 
 ## Build from source
 
-Requirements: Linux x86_64, JDK 17, Android SDK with platform `android-37.0` and build-tools 37, **NDK 30.0.16248370**, **CMake 4.1.2** (SDK package).
+Requirements: Linux x86_64, JDK 17, Android SDK with platform `android-37.0` and build-tools 37, **NDK 30.0.16248370**, **CMake 4.1.2** (SDK package), Rust with `rustup target add aarch64-linux-android`.
 
 ```bash
 git clone --recurse-submodules https://github.com/saad-git-007/voicex-offline-voice-typing-android.git
@@ -168,10 +183,10 @@ scripts/fetch-deps.sh --hexagon    # optional: Hexagon SDK 6.7 Community Edition
 
 # release signing: create keystore.properties (storeFile, storePassword, keyAlias, keyPassword)
 PATH=$ANDROID_HOME/cmake/4.1.2/bin:$PATH ./gradlew assembleRelease
-# -> dist/VoiceX-1.4.0-release.apk
+# -> dist/VoiceX-1.6.0-release.apk
 ```
 
-The build applies the patches in `patches/` to the transcribe.cpp submodule (currently one: the short Whisper encoder window). It skips any that are already applied.
+The build applies the patches in `patches/` to the transcribe.cpp submodule (the short Whisper encoder window, and skipping Hexagon versions below v73). It skips any that are already applied.
 
 Each accelerator is enabled automatically when its SDK is present, and can be switched off with `-Pvoicex.hexagon=false`, `-Pvoicex.opencl=false` or `-Pvoicex.vulkan=false`.
 
@@ -180,6 +195,7 @@ Each accelerator is enabled automatically when its SDK is present, and can be sw
 ```bash
 ./gradlew :app:testDebugUnitTest   # PCM conversion, silence trim, recording cap, word diff, accelerator policy,
                                    # dot placement, text insertion, benchmark persistence, WAV reader
+scripts/host-tiny-test.sh          # the same for TinyASR
 scripts/host-jni-test.sh           # builds the JNI layer + transcribe.cpp for the host and transcribes the
                                    # bundled clip through the real JNI code in the JVM
 ```
@@ -188,6 +204,7 @@ scripts/host-jni-test.sh           # builds the JNI layer + transcribe.cpp for t
 
 ```
 app/src/main/cpp/            CMake build, JNI layer (voicex_jni.cpp), transcribe.cpp submodule
+app/src/main/rust/           TinyASR source and its JNI layer, built with cargo
 app/src/main/java/com/voicex/app/
   dot/                       accessibility service, floating dot view, placement
   dictation/                 dictation state machine, microphone foreground service
@@ -206,6 +223,7 @@ BUILD_NOTES.md               toolchain, CMake changes for Android, backend resul
 - [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) and [ggml](https://github.com/ggml-org/ggml), MIT
 - [NVIDIA Parakeet Unified EN 0.6B](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf), GGUF by handy-computer. The model has its own license; see the model card.
 - [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (Apache-2.0), GGUF from [handy-computer/cohere-transcribe-2.0-nano-gguf](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)
+- [TinyASR](https://github.com/dkaraush/tinyasr) (Apache-2.0), engine and models, with [Silero VAD](https://github.com/snakers4/silero-vad) (MIT)
 - [OpenAI Whisper](https://github.com/openai/whisper) large-v3-turbo (MIT), whisper.cpp conversion from [ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp)
 - Whisper benchmark clips: two sentences from [Google FLEURS](https://huggingface.co/datasets/google/fleurs) (CC BY 4.0), test split
 - Benchmark clip: the opening of the JFK inaugural address (US government work, public domain), from transcribe.cpp's samples

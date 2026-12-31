@@ -46,4 +46,12 @@ class RecordingCapTest {
     assertEquals("1:05", RecordingCap.formatElapsed(65_000))
     assertEquals("15:00", RecordingCap.formatElapsed(900_000))
   }
+
+  @Test fun formatInWords() {
+    assertEquals("30 seconds", RecordingCap.formatWords(30))
+    assertEquals("1 minute", RecordingCap.formatWords(60))
+    assertEquals("1 minute 30 seconds", RecordingCap.formatWords(90))
+    assertEquals("5 minutes", RecordingCap.formatWords(300))
+    assertEquals("15 minutes", RecordingCap.formatWords(900))
+  }
 }

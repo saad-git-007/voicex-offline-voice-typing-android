@@ -119,6 +119,10 @@ fun StatusLine(ok: Boolean, text: String) {
 @Composable
 fun Muted(text: String, modifier: Modifier = Modifier) = Text(text, modifier = modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+/** A model's word error rate, under its name in the pickers. */
+@Composable
+fun WerText(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+
 /** Increments every time the activity resumes, so permission states are re-read after visiting Settings. */
 @Composable
 fun rememberResumeTick(): Int {

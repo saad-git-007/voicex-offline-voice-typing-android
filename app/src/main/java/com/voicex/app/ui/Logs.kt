@@ -94,7 +94,7 @@ private fun CrashesTab(ctx: Context) {
   var refresh by remember { mutableIntStateOf(0) }
   var crashes by remember { mutableStateOf<List<AppLog.Crash>?>(null) }
   LaunchedEffect(refresh) { crashes = withContext(Dispatchers.IO) { AppLog.crashes(ctx) } }
-  Muted("Java crashes caught by VoiceX, plus Android's records of how earlier runs ended (native crashes in the speech engine, freezes, low-memory kills). The newest ${AppLog.MAX_ENTRIES} are kept. Tap one to expand.")
+  Muted("Java crashes caught by VoiceX, plus Android's records of how earlier runs ended (native crashes in the speech engine, freezes, low-memory kills). The newest ${AppLog.MAX_CRASHES} are kept. Tap one to expand.")
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     Button(onClick = { copyOrShare(ctx, crashes.orEmpty().joinToString("\n\n========\n\n") { it.body }, share = false) }, enabled = !crashes.isNullOrEmpty()) { Text("Copy all") }
     OutlinedButton(onClick = { copyOrShare(ctx, crashes.orEmpty().joinToString("\n\n========\n\n") { it.body }, share = true) }, enabled = !crashes.isNullOrEmpty()) { Text("Share") }
@@ -130,7 +130,7 @@ private fun SessionTab(ctx: Context) {
   var refresh by remember { mutableIntStateOf(0) }
   var text by remember { mutableStateOf<String?>(null) }
   LaunchedEffect(refresh) { text = withContext(Dispatchers.IO) { AppLog.sessionLog() } }
-  Muted("Everything this run of VoiceX wrote to the system log, including the speech engine's own messages.")
+  Muted("Everything this run of VoiceX wrote to the system log, including the speech engine's own messages. Android's screen-drawing messages are left out.")
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     Button(onClick = { copyOrShare(ctx, text.orEmpty(), share = false) }, enabled = !text.isNullOrEmpty()) { Text("Copy all") }
     OutlinedButton(onClick = { copyOrShare(ctx, text.orEmpty(), share = true) }, enabled = !text.isNullOrEmpty()) { Text("Share") }

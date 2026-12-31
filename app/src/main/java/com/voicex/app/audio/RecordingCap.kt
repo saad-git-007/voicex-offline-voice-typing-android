@@ -33,5 +33,11 @@ class RecordingCap(capSeconds: Int, private val warnSeconds: Int = 10) {
       val s = (ms / 1000).coerceAtLeast(0)
       return "%d:%02d".format(s / 60, s % 60)
     }
+
+    /** "5 minutes 30 seconds", "1 minute", "30 seconds": the cap as the settings screen says it. */
+    fun formatWords(seconds: Int): String {
+      fun part(n: Int, unit: String) = if (n == 0) null else "$n $unit${if (n == 1) "" else "s"}"
+      return listOfNotNull(part(seconds / 60, "minute"), part(seconds % 60, "second")).joinToString(" ").ifEmpty { "0 seconds" }
+    }
   }
 }
