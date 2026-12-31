@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import com.voicex.app.model.Lang
 import com.voicex.app.model.ModelSpec
 import com.voicex.app.model.SecondEngine
-import com.voicex.app.model.WhisperLanguages
+import com.voicex.app.model.SecondLanguages
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -66,7 +66,7 @@ class Settings(context: Context) {
 
   /** Language code Whisper transcribes in the second slot ("ur", "fr", "zh"…); Urdu by default. */
   var whisperLanguage: String
-    get() = prefs.getString(K_WHISPER_LANGUAGE, null)?.takeIf { it in WhisperLanguages.codes } ?: WhisperLanguages.DEFAULT
+    get() = prefs.getString(K_WHISPER_LANGUAGE, null)?.takeIf { it in SecondLanguages.codes } ?: SecondLanguages.DEFAULT
     set(v) = prefs.edit().putString(K_WHISPER_LANGUAGE, v).apply()
 
   /** The model family for the second language: the user's choice, else the language's default. It may not know the current language. */
@@ -89,13 +89,13 @@ class Settings(context: Context) {
   fun langCode(lang: Lang): String = if (lang == Lang.EN) "en" else whisperLanguage
 
   /** "English", "Urdu", "French"… */
-  fun langLabel(lang: Lang): String = if (lang == Lang.EN) "English" else WhisperLanguages.englishName(whisperLanguage)
+  fun langLabel(lang: Lang): String = if (lang == Lang.EN) "English" else SecondLanguages.englishName(whisperLanguage)
 
   /** "English", "اردو", "Français"… */
-  fun langNative(lang: Lang): String = if (lang == Lang.EN) "English" else WhisperLanguages.nativeName(whisperLanguage)
+  fun langNative(lang: Lang): String = if (lang == Lang.EN) "English" else SecondLanguages.nativeName(whisperLanguage)
 
   /** Tag on the dot: "EN", "UR", "FR"… */
-  fun langBadge(lang: Lang): String = if (lang == Lang.EN) "EN" else WhisperLanguages.badge(whisperLanguage)
+  fun langBadge(lang: Lang): String = if (lang == Lang.EN) "EN" else SecondLanguages.badge(whisperLanguage)
 
   var wifiOnly: Boolean
     get() = prefs.getBoolean(K_WIFI_ONLY, true)

@@ -56,10 +56,12 @@ import com.voicex.app.audio.RecordingCap
 import com.voicex.app.engine.EngineKind
 import com.voicex.app.engine.EngineState
 import com.voicex.app.engine.Transcript
+import com.voicex.app.model.DownloadState
 import com.voicex.app.model.Lang
 import com.voicex.app.model.ModelFiles
 import com.voicex.app.model.ModelSpec
-import com.voicex.app.model.WhisperLanguages
+import com.voicex.app.model.SecondLanguages
+import com.voicex.app.model.TinyLanguages
 import com.voicex.app.output.ClipboardWriter
 import com.voicex.app.ui.theme.Brand
 import java.text.DateFormat
@@ -137,13 +139,14 @@ fun SettingsScreen(app: VoiceXApp, go: (Screen) -> Unit) {
     SectionCard("Language") {
       var choice by remember { mutableStateOf(LanguageChoice.of(app)) }
       LanguageSelector(app, choice) { choice = LanguageChoice.of(app) }
-      Muted("Switch quickly: double-tap the dot and pick English or ${WhisperLanguages.nativeName(choice.second)}. The menu and the language badge (EN / ${WhisperLanguages.badge(choice.second)}) appear once both models are downloaded; with one model, the menu only offers to hide the dot or open Settings. Switching loads the other model (a second or two).")
+      Muted("Switch quickly: double-tap the dot and pick English or ${SecondLanguages.nativeName(choice.second)}. The menu and the language badge (EN / ${SecondLanguages.badge(choice.second)}) appear once both models are downloaded; with one model, the menu only offers to hide the dot or open Settings. Switching loads the other model (a second or two).")
       HorizontalDivider()
-      Text("Model for ${WhisperLanguages.englishName(choice.second)}", fontWeight = FontWeight.SemiBold)
+      Text("Model for ${SecondLanguages.englishName(choice.second)}", fontWeight = FontWeight.SemiBold)
       SecondModelPicker(app, choice) { choice = LanguageChoice.of(app) }
       val second = ModelSpec.forLang(Lang.WHISPER, s)
       var refresh by remember { mutableStateOf(0) }
-      androidx.compose.runtime.key(refresh, second) {
+      val download by app.downloader.state.collectAsState()
+      androidx.compose.runtime.key(refresh, second, download is DownloadState.Done) {
         DownloadControls(app, second)
         // English models are deleted from their own card below
         ModelSpec.entries.filter { it.lang == Lang.WHISPER && ModelFiles.isPresent(app, it) }.forEach { spec ->
@@ -157,7 +160,7 @@ fun SettingsScreen(app: VoiceXApp, go: (Screen) -> Unit) {
               choice = LanguageChoice.of(app)
               refresh++
             }
-          }) { Text("Delete ${spec.label}") }
+          }) { Text("Delete ${TinyLanguages.describe(spec)}") }
         }
       }
     }

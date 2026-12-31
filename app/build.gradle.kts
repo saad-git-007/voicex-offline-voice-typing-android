@@ -6,8 +6,8 @@ plugins {
   alias(libs.plugins.compose.compiler)
 }
 
-val voicexVersionName = "1.6.0"
-val voicexVersionCode = 8
+val voicexVersionName = "1.7.0"
+val voicexVersionCode = 9
 
 // Optional accelerator SDKs, see scripts/fetch-deps.sh. Each backend is switched on when its files exist.
 val thirdParty = rootProject.file("third_party")

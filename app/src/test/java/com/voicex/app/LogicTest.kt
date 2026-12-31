@@ -114,17 +114,18 @@ class EngineBitsTest {
   }
 }
 
-class WhisperLanguagesTest {
-  @Test fun listHasWhispersLanguagesWithoutEnglish() {
-    val c = com.voicex.app.model.WhisperLanguages.codes
-    assertEquals(99, c.size)
+class SecondLanguagesTest {
+  @Test fun listHasEveryModelsLanguagesWithoutEnglish() {
+    val c = com.voicex.app.model.SecondLanguages.codes
+    assertEquals(99, com.voicex.app.model.SecondLanguages.whisper.size)
+    assertEquals(103, c.size) // and four that only TinyASR knows
     assertEquals(c.size, c.toSet().size)
     assertFalse("en" in c)
     assertTrue("ur" in c && "fr" in c && "zh" in c && "yue" in c)
   }
 
   @Test fun namesAndBadges() {
-    val w = com.voicex.app.model.WhisperLanguages
+    val w = com.voicex.app.model.SecondLanguages
     assertEquals("Urdu", w.englishName("ur"))
     assertEquals("اردو", w.nativeName("ur"))
     assertEquals("Français · French", w.displayName("fr"))
@@ -132,6 +133,8 @@ class WhisperLanguagesTest {
     assertEquals("Javanese", w.englishName("jw"))
     assertEquals("Cantonese", w.englishName("yue"))
     assertEquals("FR", w.badge("fr"))
+    assertEquals("Kurdish (Kurmanji)", w.englishName("ku"))
+    assertEquals("سۆرانی · Kurdish (Sorani)", w.displayName("ckb"))
     // every code gets a real English name, not the bare code
     w.codes.forEach { assertTrue(it, w.englishName(it) != it) }
   }

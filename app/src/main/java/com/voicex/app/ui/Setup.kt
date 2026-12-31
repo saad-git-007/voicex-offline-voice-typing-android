@@ -105,7 +105,7 @@ private fun WelcomeStep() {
     Text("• Speech is transcribed entirely on this phone by a speech model you download once. Audio and text never leave it.")
     Text("• The accessibility service only notices when a keyboard window is open and where it is. It does not read, store or send anything on your screen.")
     Text("• The one exception is Auto-paste, which inserts your dictation into the field you're typing in. It is on by default; you can turn it off in Settings → Output.")
-    Text("• The internet is used once, to download the speech model from Hugging Face.")
+    Text("• The internet is used only to download the speech models you choose, from Hugging Face.")
   }
 }
 
@@ -289,7 +289,9 @@ fun BenchmarkPanel(app: VoiceXApp, autoStart: Boolean) {
 @Composable
 fun BenchmarkTable(r: BenchmarkResult) {
   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Muted("${com.voicex.app.engine.AsrEngine.shortClipLabel(ModelSpec.of(r.modelId).lang)} · reference (CPU): \"${r.reference}\"")
+    val spec = ModelSpec.of(r.modelId)
+    val clip = com.voicex.app.engine.AsrEngine.shortClipLabel(spec.lang)
+    Muted(if (com.voicex.app.engine.AsrEngine.knowsClip(spec)) "$clip · reference (CPU): \"${r.reference}\"" else "$clip · speed only: this model has other languages")
     r.entries.forEach { e ->
       val txt = when {
         e.correct -> "${e.kind.label}: ${e.ms} ms" + if (e.kind == r.winner) "  ← chosen" else ""

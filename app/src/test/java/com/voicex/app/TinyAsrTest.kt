@@ -1,5 +1,6 @@
 package com.voicex.app
 
+import com.voicex.app.engine.AsrEngine
 import com.voicex.app.engine.TinyAsrNative
 import com.voicex.app.engine.WavReader
 import com.voicex.app.engine.WordDiff
@@ -9,7 +10,7 @@ import com.voicex.app.model.Lang
 import com.voicex.app.model.ModelSpec
 import com.voicex.app.model.SecondEngine
 import com.voicex.app.model.TinyLanguages
-import com.voicex.app.model.WhisperLanguages
+import com.voicex.app.model.SecondLanguages
 import java.io.File
 import java.util.zip.GZIPInputStream
 import org.junit.Assert.assertEquals
@@ -20,12 +21,38 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class SecondEngineTest {
-  @Test fun everyLanguageHasWhisper() = WhisperLanguages.codes.forEach { assertTrue(it, SecondEngine.WHISPER in SecondEngine.forLanguage(it)) }
+  @Test fun everyLanguageHasAModel() {
+    SecondLanguages.whisper.forEach { assertTrue(it, SecondEngine.WHISPER in SecondEngine.forLanguage(it)) }
+    (SecondLanguages.codes - SecondLanguages.whisper.toSet()).also { assertEquals(4, it.size) }.forEach { assertEquals(it, listOf(SecondEngine.TINY), SecondEngine.forLanguage(it)) }
+    // a stored choice that doesn't know the language never leads to the wrong model
+    SecondEngine.entries.forEach { e -> SecondLanguages.codes.forEach { assertTrue("$e $it", SecondEngine.usable(e, it).modelFor(it) != null) } }
+  }
+
+  @Test fun allTinyLanguagesAreOffered() {
+    assertEquals(75, TinyLanguages.codes.size)
+    assertEquals(emptySet<String>(), TinyLanguages.codes - SecondLanguages.codes.toSet() - "en")
+    // every pack is used, its languages lead back to it, and its file name lists them
+    ModelSpec.entries.filter { it.isTiny }.forEach { m ->
+      assertTrue(m.id, TinyLanguages.codesOf(m).isNotEmpty())
+      TinyLanguages.codesOf(m).forEach { assertEquals(m, TinyLanguages.modelFor(it)) }
+    }
+    assertEquals(ModelSpec.entries.size, ModelSpec.entries.map { it.id }.toSet().size)
+    assertEquals(ModelSpec.entries.size, ModelSpec.entries.map { it.sha256 }.toSet().size)
+    assertEquals("TinyASR (32 MB): French, German", TinyLanguages.describe(ModelSpec.TINY_FR_DE))
+  }
+
+  @Test fun theBenchmarkUsesALanguageTheModelHas() {
+    ModelSpec.entries.filter { it.isTiny }.forEach { assertTrue(it.id, AsrEngine.benchLangCode(it) in TinyLanguages.codesOf(it)) }
+    assertEquals("ur", AsrEngine.benchLangCode(ModelSpec.TINY_HI_MR_UR))
+    assertEquals("ur", AsrEngine.benchLangCode(ModelSpec.WHISPER_TURBO_Q5))
+    assertEquals("en", AsrEngine.benchLangCode(ModelSpec.COHERE_NANO_Q5))
+  }
 
   @Test fun tinyPicksTheFileThatKnowsTheLanguage() {
     assertEquals(ModelSpec.TINY_HI_MR_UR, SecondEngine.TINY.modelFor("ur"))
     assertEquals(ModelSpec.TINY_EN_RU_UK, SecondEngine.TINY.modelFor("ru"))
-    assertNull(SecondEngine.TINY.modelFor("fr"))
+    assertEquals(ModelSpec.TINY_FR_DE, SecondEngine.TINY.modelFor("fr"))
+    assertNull(SecondEngine.TINY.modelFor("cy"))
     assertEquals("hi-Deva", TinyLanguages.nativeCode("hi"))
     assertEquals("ur", TinyLanguages.nativeCode("ur"))
   }
@@ -38,8 +65,8 @@ class SecondEngineTest {
 
   @Test fun defaultsPerLanguage() {
     assertEquals(SecondEngine.TINY, SecondEngine.defaultFor("ur"))
-    (WhisperLanguages.codes - "ur").forEach { assertEquals(it, SecondEngine.WHISPER, SecondEngine.defaultFor(it)) }
-    WhisperLanguages.codes.forEach { assertTrue(it, SecondEngine.defaultFor(it).modelFor(it) != null) }
+    (SecondLanguages.whisper - "ur").forEach { assertEquals(it, SecondEngine.WHISPER, SecondEngine.defaultFor(it)) }
+    SecondLanguages.codes.forEach { assertTrue(it, SecondEngine.defaultFor(it).modelFor(it) != null) }
   }
 
   @Test fun anUpdateKeepsTheDownloadedModel() {
@@ -58,7 +85,7 @@ class SecondEngineTest {
   }
 
   @Test fun tinyDownloadsComeFromAFixedCommit() {
-    ModelSpec.entries.filter { it.isTiny }.also { assertEquals(2, it.size) }.forEach {
+    ModelSpec.entries.filter { it.isTiny }.also { assertEquals(37, it.size) }.forEach {
       assertTrue(it.url, Regex("https://huggingface.co/TelegramMessenger/TinyASR/resolve/[0-9a-f]{40}/models/[a-z-]+\\.tzf\\.gz").matches(it.url))
     }
     assertEquals("https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/main/parakeet-unified-en-0.6b-Q5_K_M.gguf", ModelSpec.Q5_K_M.url)

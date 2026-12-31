@@ -27,7 +27,7 @@ object Accuracy {
 
   /** "English word error rate: 6.9 %", or null. */
   fun label(spec: ModelSpec, code: String): String? =
-    wer(spec, code)?.let { "${if (code == "en") "English" else WhisperLanguages.englishName(code)} word error rate: ${String.format(Locale.ROOT, "%.1f", it)} %" }
+    wer(spec, code)?.let { "${if (code == "en") "English" else SecondLanguages.englishName(code)} word error rate: ${String.format(Locale.ROOT, "%.1f", it)} %" }
 
   /** What the figures mean, for under the list; null when the language has none. */
   fun note(code: String): String? =

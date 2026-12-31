@@ -691,8 +691,8 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
         continue
       }
       progress("Benchmark: ${kind.label}…")
-      // the benchmark compares engines on its bundled clips, so it uses their language (Urdu for Whisper)
-      val err = open(path, kind, threads, benchLangCode(spec.lang))
+      // the benchmark compares engines on its bundled clips, so it uses their language (Urdu for the second slot)
+      val err = open(path, kind, threads, benchLangCode(spec))
       if (err != null) {
         entries += BenchEntry(kind, deviceFor(kind)?.name ?: "", 0, "", false, "load failed: $err")
         AppLog.w(TAG, "benchmark ${kind.label}: load failed: $err")
@@ -713,7 +713,7 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
         }
         val text = if (st == TranscribeNative.OK) textOf(handle) else ""
         if (kind == EngineKind.CPU) reference = text
-        val ok = st == TranscribeNative.OK && WordDiff.matches(reference, text)
+        val ok = st == TranscribeNative.OK && (WordDiff.matches(reference, text) || !knowsClip(spec))
         var error = if (st != TranscribeNative.OK) TranscribeNative.nativeStatusString(st) else if (!ok) "transcript differs from CPU" else null
         var maxOk = AccelPolicy.UNLIMITED
         if (kind == EngineKind.CPU) {
@@ -798,8 +798,14 @@ class AsrEngine(private val context: Context, private val settings: Settings) {
      */
     fun promptFor(lang: String): String? = if (lang == "zh") "以下是普通话的句子。" else null
 
-    /** Language of the bundled benchmark clips for [lang]'s model. */
-    fun benchLangCode(lang: Lang): String = if (lang == Lang.EN) "en" else "ur"
+    /** Language of the bundled benchmark clips for [lang]. */
+    private fun clipLang(lang: Lang): String = if (lang == Lang.EN) "en" else "ur"
+
+    /** False for the TinyASR packs without the clip's language: the clip only times them, their text for it means nothing. */
+    fun knowsClip(spec: ModelSpec): Boolean = !spec.isTiny || clipLang(spec.lang) in TinyLanguages.codesOf(spec)
+
+    /** The language the benchmark runs [spec] in: the clip's, or one the model has. */
+    fun benchLangCode(spec: ModelSpec): String = if (knowsClip(spec)) clipLang(spec.lang) else TinyLanguages.codesOf(spec).first()
 
     fun shortClipLabel(lang: Lang): String = if (lang == Lang.WHISPER) "6.2 s Urdu clip" else "5.4 s clip"
   }
