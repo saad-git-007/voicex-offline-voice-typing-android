@@ -11,6 +11,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/saad-git-007/voicex-offline-voice-typing-android/releases/download/v1.7.0/VoiceX-1.7.0-release.apk"><img src="docs/download-apk.png" width="440" alt="Download Android APK"></a><br>
+  <sub>Version 1.7.0 · 19 MB · <a href="#install">how to install</a> · <a href="../../releases">all versions</a></sub>
+</p>
+
+<p align="center">
   <img alt="Android 12+" src="https://img.shields.io/badge/Android-12%2B%20(tested%20on%2017)-3DDC84?logo=android&logoColor=white">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white">
   <img alt="ABI" src="https://img.shields.io/badge/ABI-arm64--v8a-555">
