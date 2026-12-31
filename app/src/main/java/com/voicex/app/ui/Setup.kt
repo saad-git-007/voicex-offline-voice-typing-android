@@ -229,10 +229,12 @@ fun DownloadControls(app: VoiceXApp, spec: ModelSpec = ModelSpec.active(app.sett
 private fun ModelStep(app: VoiceXApp) {
   SectionCard("Speech model") {
     if (app.settings.language == Lang.WHISPER) {
-      Muted("${app.settings.langLabel(Lang.WHISPER)} uses OpenAI Whisper large-v3-turbo, downloaded once from Hugging Face into VoiceX's private storage and checked against its SHA-256.")
-      DownloadControls(app, ModelSpec.WHISPER_TURBO_Q5)
+      val second = ModelSpec.forLang(Lang.WHISPER, app.settings)
+      val name = if (second == ModelSpec.COHERE_NANO_Q5) "Cohere Transcribe 2 Nano" else "OpenAI Whisper large-v3-turbo"
+      Muted("${app.settings.langLabel(Lang.WHISPER)} uses $name, downloaded once from Hugging Face into VoiceX's private storage and checked against its SHA-256.")
+      DownloadControls(app, second)
     } else {
-      Muted("NVIDIA Parakeet Unified EN 0.6B, downloaded once from Hugging Face into VoiceX's private storage and checked against its SHA-256.")
+      Muted("NVIDIA Parakeet Unified EN 0.6B (or Cohere Transcribe 2 Nano), downloaded once from Hugging Face into VoiceX's private storage and checked against its SHA-256.")
       ModelPicker(app)
       DownloadControls(app)
     }
